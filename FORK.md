@@ -41,6 +41,7 @@ modification that the licence requires. All changes are listed below.
 | Our own image build and its end-to-end test | `docker/homelab.Dockerfile`, `docker/homelab.Dockerfile.dockerignore`, `scripts/homelab/build-image.sh`, `scripts/homelab/e2e.sh` | None. Build and test only. The image runs with `--no-check-update`, because the built-in updater installs upstream's binary. |
 | Synchronization of settings between servers, see below | New package `internal/homelab/confsync`. Connecting lines: 6 in `internal/home/home.go`. | None unless `DNSHOME_SYNC_ROLE` is set. |
 | Pause of the blocking for one client, see below | New packages `internal/homelab/clientpause` and `internal/homelab/localapi`. Connecting lines: 5 in `internal/home/home.go`. | None unless `DNSHOME_CONTROL_ADDR` is set. |
+| Test for an upstream server that stops to answer, see below | `scripts/homelab/e2e-stall.sh` | None. Test only. |
 | Metrics page, see below | New package `internal/homelab/metrics`. Connecting lines: 4 in `internal/home/dns.go`, 4 in `internal/home/home.go`. | None unless `DNSHOME_METRICS_ADDR` is set. |
 
 ### Metrics page
@@ -238,6 +239,30 @@ Metrics: `dnshome_clientpause_active`, `dnshome_clientpause_started_total`,
 `dnshome_clientpause_ended_total`, `dnshome_clientpause_restore_errors_total`.
 
 Test: `scripts/homelab/e2e-pause.sh IMAGE`.
+
+### Test for an upstream server that stops to answer
+
+No change to the program.  `scripts/homelab/e2e-stall.sh IMAGE` starts one
+server with two helper DNS servers as its upstreams and freezes one helper,
+so that nothing comes back from it and no error comes back either.
+
+What the test shows:
+
+- Upstream mode `load_balance` (the default): the requests that the server
+  gives to the silent upstream wait for the upstream timeout, two times
+  (10 s each), before the other upstream answers them.  Seen in the house on
+  26 Dec 2026: bursts of answers that took up to 20 s.
+- Upstream mode `parallel`: no request waits, whichever upstream is silent.
+- Both upstreams silent: no answer in either mode.
+
+For this reason the house servers use the mode `parallel` with two
+providers.
+
+Note on the API: `POST /control/dns_config` with `upstream_mode` alone saves
+the mode and shows it, but the running DNS service keeps the old mode until
+its next restart.  A request that also has `upstream_dns` (as the dashboard
+and our synchronization send it) restarts the service, and the mode is used
+at once.  Upstream code, not changed by us.
 
 ## Planned changes
 
