@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"time"
 )
 
 // section is one group of settings that is synchronized as a unit.
@@ -18,6 +19,24 @@ type section interface {
 	// apply changes the settings of the section on this server from have to
 	// want.  Both are results of read, want from the main server.
 	apply(ctx context.Context, api *localAPI, want, have json.RawMessage) (err error)
+}
+
+// comparer is a section with a rule of its own for when two states are the
+// same.  The other sections are compared with [sameSettings].
+type comparer interface {
+	// same returns true if the states want and have mean the same settings.
+	// Both are results of read.
+	same(want, have json.RawMessage) (ok bool, err error)
+}
+
+// sectionSame returns true if the states want and have of the section s mean
+// the same settings.
+func sectionSame(s section, want, have json.RawMessage) (ok bool, err error) {
+	if c, isComparer := s.(comparer); isComparer {
+		return c.same(want, have)
+	}
+
+	return sameSettings(want, have)
 }
 
 // simpleSection is a section that is read with one call of the API and written
@@ -131,5 +150,17 @@ func allSections() (sections []section) {
 		readPath:    "/control/access/list",
 		writeMethod: http.MethodPost,
 		writePath:   "/control/access/set",
-	}, clientsSection{}}
+	}, clientsSection{}, dnsSettingsSection{}, protectionSection{
+		now: time.Now,
+	}, &simpleSection{
+		sectionName: "query_log",
+		readPath:    "/control/querylog/config",
+		writeMethod: http.MethodPut,
+		writePath:   "/control/querylog/config/update",
+	}, &simpleSection{
+		sectionName: "statistics",
+		readPath:    "/control/stats/config",
+		writeMethod: http.MethodPut,
+		writePath:   "/control/stats/config/update",
+	}}
 }

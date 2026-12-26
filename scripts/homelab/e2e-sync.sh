@@ -62,7 +62,11 @@ cleanup() {
 	docker network rm "$net" >/dev/null 2>&1 || true
 	rm -r -f "$tmp_dir"
 }
-trap cleanup EXIT INT TERM
+
+# A signal must stop the test.  The exit then runs the cleanup.
+trap cleanup EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
 
 ok() {
 	passed=$((passed + 1))
@@ -246,21 +250,42 @@ check 'metrics show the roles' \
 
 # 2. Setup, each server with a password of its own.
 
+# on_main METHOD PATH JSON changes a setting on the main server.  A refusal is a
+# failed check and does not stop the test.
+on_main() {
+	api "$main_web" "$main_pass" "$@" >/dev/null || bad_result "main server refused: $1 $2"
+}
+
 setup "$main_web" "$main_pass"
+check 'main server runs after setup' wait_for 30 runs "$main_web" "$main_pass"
+
+# The main server gets addresses for a blocking mode and then goes back to the
+# default mode.  The server keeps such addresses, and a follower can never get
+# them while the mode is off.  They must not count as a difference.
+on_main POST /control/dns_config \
+	'{"blocking_mode": "custom_ip", "blocking_ipv4": "192.0.2.77", "blocking_ipv6": "2001:db8::77"}'
+on_main POST /control/dns_config '{"blocking_mode": "default"}'
+check 'main server keeps the addresses of a blocking mode that is off' \
+	api_has "$main_web" "$main_pass" /control/dns_info \
+	'.blocking_mode == "default" and .blocking_ipv4 == "192.0.2.77"'
+
 setup "$fol_web" "$fol_pass"
 setup "$bad_web" "$fol_pass"
-check 'main server runs after setup' wait_for 30 runs "$main_web" "$main_pass"
 check 'follower runs after setup' wait_for 30 runs "$fol_web" "$fol_pass"
 
 check 'main server sends the bundle with the token' \
 	test "$(http_code -H "Authorization: Bearer ${token}" "$sync_url")" = '200'
 check 'follower gets in sync' \
 	wait_for 30 metric_is "$fol_metrics" 'dnshome_sync_in_sync' 1
+check 'addresses of a blocking mode that is off are not a difference' \
+	metric_is "$fol_metrics" 'dnshome_sync_section_errors_total{section="dns_settings"}' 0
+check 'follower does not have the addresses of the mode that is off' \
+	api_has "$fol_web" "$fol_pass" /control/dns_info '.blocking_mode == "default" and .blocking_ipv4 == ""'
 
 # 3. Changes on the main server reach the follower.
 
 api "$main_web" "$main_pass" POST /control/filtering/set_rules \
-	'{"rules": ["||e2e-sync-blocked.example^", "# a comment"]}' >/dev/null
+	'{"rules": ["||e2e-sync-blocked.example^", "# a comment", "||iana.org^"]}' >/dev/null
 api "$main_web" "$main_pass" PUT /control/blocked_services/update \
 	'{"ids": ["youtube", "tiktok"], "schedule": {"time_zone": "Asia/Kolkata"}}' >/dev/null
 api "$main_web" "$main_pass" PUT /control/safesearch/settings \
@@ -271,7 +296,7 @@ api "$main_web" "$main_pass" POST /control/access/set \
 	'{"allowed_clients": [], "disallowed_clients": ["192.0.2.77"], "blocked_hosts": ["version.bind", "e2e-refused.example"]}' >/dev/null
 
 check 'follower gets the custom rules' wait_for 30 api_has "$fol_web" "$fol_pass" \
-	/control/filtering/status '.user_rules == ["||e2e-sync-blocked.example^", "# a comment"]'
+	/control/filtering/status '.user_rules == ["||e2e-sync-blocked.example^", "# a comment", "||iana.org^"]'
 check 'follower gets the blocked services' wait_for 30 api_has "$fol_web" "$fol_pass" \
 	/control/blocked_services/get '(.ids | sort) == ["tiktok", "youtube"] and .schedule.time_zone == "Asia/Kolkata"'
 check 'follower gets the safe search settings' wait_for 30 api_has "$fol_web" "$fol_pass" \
@@ -299,12 +324,6 @@ check 'the DNS of the follower resolves a normal name' wait_for 20 follower_reso
 list_url='https://adguardteam.github.io/HostlistsRegistry/assets/filter_4.txt'
 default_list_2='https://adguardteam.github.io/HostlistsRegistry/assets/filter_2.txt'
 allowlist_url='https://adguardteam.github.io/HostlistsRegistry/assets/filter_3.txt'
-
-# on_main METHOD PATH JSON changes a setting on the main server.  A refusal is a
-# failed check and does not stop the test.
-on_main() {
-	api "$main_web" "$main_pass" "$@" >/dev/null || bad_result "main server refused: $1 $2"
-}
 
 on_main POST /control/filtering/add_url \
 	"{\"name\": \"E2E list\", \"url\": \"${list_url}\", \"whitelist\": false}"
@@ -380,6 +399,86 @@ check 'follower follows clients that exchange an address' wait_for 30 api_has "$
 check 'follower is in sync after the changes and removals' \
 	wait_for 30 metric_is "$fol_metrics" 'dnshome_sync_in_sync' 1
 
+# 3c. DNS settings, protection, and the settings of the query log and of the
+# statistics.
+
+on_main POST /control/dns_config \
+	'{"ratelimit": 0, "upstream_dns": ["https://dns10.quad9.net/dns-query", "https://dns.cloudflare.com/dns-query"], "bootstrap_dns": ["9.9.9.10", "1.1.1.1"], "upstream_mode": "parallel", "cache_size": 8388608, "dnssec_enabled": true, "blocking_mode": "custom_ip", "blocking_ipv4": "192.0.2.99", "blocking_ipv6": "2001:db8::99"}'
+
+check 'follower gets the DNS settings' wait_for 30 api_has "$fol_web" "$fol_pass" \
+	/control/dns_info '.ratelimit == 0 and .upstream_mode == "parallel" and .cache_size == 8388608 and .dnssec_enabled == true and .upstream_dns == ["https://dns10.quad9.net/dns-query", "https://dns.cloudflare.com/dns-query"] and .bootstrap_dns == ["9.9.9.10", "1.1.1.1"]'
+check 'follower gets the blocking mode' api_has "$fol_web" "$fol_pass" \
+	/control/dns_info '.blocking_mode == "custom_ip" and .blocking_ipv4 == "192.0.2.99" and .blocking_ipv6 == "2001:db8::99"'
+check 'the DNS of the follower blocks with the address from the main server' \
+	wait_for 10 follower_answer_is e2e-sync-blocked.example 192.0.2.99
+check 'the DNS of the follower resolves with the upstream servers from the main server' \
+	wait_for 20 follower_resolves example.net
+
+on_main POST /control/dns_config '{"blocking_mode": "default"}'
+check 'follower gets the blocking mode back' wait_for 30 api_has "$fol_web" "$fol_pass" \
+	/control/dns_info '.blocking_mode == "default"'
+
+# The rules of the main server block a name that exists.  It shows if the
+# protection is on: the DNS gives its real address only during a pause.
+check 'the DNS of the follower blocks a name that exists' \
+	wait_for 20 follower_blocks iana.org
+
+# pause_end PORT PASSWORD prints the end of the pause of the protection in
+# seconds since the epoch.  It fails if the server has no pause.
+pause_end() {
+	api "$1" "$2" GET /control/dns_info |
+		jq -e -r '.protection_disabled_until | sub("\\.[0-9]+"; "") | fromdateiso8601'
+}
+
+pause_ends_match() {
+	end_main="$(pause_end "$main_web" "$main_pass")" || return 1
+	end_fol="$(pause_end "$fol_web" "$fol_pass")" || return 1
+	end_diff="$((end_main - end_fol))"
+	[ "${end_diff#-}" -le 5 ]
+}
+
+on_main POST /control/protection '{"enabled": false, "duration": 600000}'
+check 'follower gets the pause of the protection' wait_for 30 api_has "$fol_web" "$fol_pass" \
+	/control/dns_info '.protection_enabled == false and .protection_disabled_until != null'
+check 'the pause ends at the same time on both servers' pause_ends_match
+check 'the DNS of the follower does not block during the pause' \
+	wait_for 20 follower_resolves iana.org
+
+applied_in_pause="$(metric "$fol_metrics" 'dnshome_sync_rounds_total{result="applied"}')"
+sleep 12
+check 'rounds during the pause apply nothing' \
+	metric_is "$fol_metrics" 'dnshome_sync_rounds_total{result="applied"}' "$applied_in_pause"
+check 'follower is in sync during the pause' \
+	metric_is "$fol_metrics" 'dnshome_sync_in_sync' 1
+
+on_main POST /control/protection '{"enabled": true}'
+check 'follower gets the end of the pause' wait_for 30 api_has "$fol_web" "$fol_pass" \
+	/control/dns_info '.protection_enabled == true and .protection_disabled_until == null'
+check 'the DNS of the follower blocks again' wait_for 20 follower_blocks iana.org
+
+on_main POST /control/protection '{"enabled": false}'
+check 'follower gets the protection off without an end' wait_for 30 api_has "$fol_web" "$fol_pass" \
+	/control/dns_info '.protection_enabled == false and .protection_disabled_until == null'
+on_main POST /control/protection '{"enabled": true}'
+check 'follower gets the protection on' wait_for 30 api_has "$fol_web" "$fol_pass" \
+	/control/dns_info '.protection_enabled == true'
+
+on_main PUT /control/querylog/config/update \
+	'{"enabled": true, "interval": 86400000, "anonymize_client_ip": true, "ignored": ["e2e-ignored.example"], "ignored_enabled": true}'
+on_main PUT /control/stats/config/update \
+	'{"enabled": true, "interval": 604800000, "ignored": ["e2e-ignored.example"], "ignored_enabled": true}'
+check 'follower gets the settings of the query log' wait_for 30 api_has "$fol_web" "$fol_pass" \
+	/control/querylog/config '.enabled == true and .interval == 86400000 and .anonymize_client_ip == true and .ignored == ["e2e-ignored.example"]'
+check 'follower gets the settings of the statistics' wait_for 30 api_has "$fol_web" "$fol_pass" \
+	/control/stats/config '.enabled == true and .interval == 604800000 and .ignored == ["e2e-ignored.example"]'
+
+check 'follower is in sync with the DNS settings, protection and log settings' \
+	wait_for 30 metric_is "$fol_metrics" 'dnshome_sync_in_sync' 1
+for section in dns_settings protection query_log statistics; do
+	check "follower has no errors in the section ${section}" \
+		metric_is "$fol_metrics" "dnshome_sync_section_errors_total{section=\"${section}\"}" 0
+done
+
 # 4. No more rounds change anything.
 
 applied_before="$(metric "$fol_metrics" 'dnshome_sync_rounds_total{result="applied"}')"
@@ -396,7 +495,7 @@ check 'main server answered "not changed"' \
 
 api "$fol_web" "$fol_pass" POST /control/filtering/set_rules '{"rules": []}' >/dev/null
 check 'a change by hand on the follower is put back' wait_for 30 api_has "$fol_web" "$fol_pass" \
-	/control/filtering/status '.user_rules == ["||e2e-sync-blocked.example^", "# a comment"]'
+	/control/filtering/status '.user_rules == ["||e2e-sync-blocked.example^", "# a comment", "||iana.org^"]'
 
 # 6. What must not be synchronized.
 
@@ -426,7 +525,7 @@ docker stop "$main" >/dev/null
 check 'follower sees that the main server is off' \
 	wait_for 40 metric_is "$fol_metrics" 'dnshome_sync_in_sync' 0
 check 'follower keeps the rules while the main server is off' api_has "$fol_web" "$fol_pass" \
-	/control/filtering/status '.user_rules == ["||e2e-sync-blocked.example^", "# a comment"]'
+	/control/filtering/status '.user_rules == ["||e2e-sync-blocked.example^", "# a comment", "||iana.org^"]'
 check 'the DNS of the follower still blocks while the main server is off' \
 	follower_blocks e2e-sync-blocked.example
 check 'the DNS of the follower still resolves while the main server is off' \

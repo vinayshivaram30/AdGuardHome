@@ -200,7 +200,7 @@ func (f *follower) syncSection(
 		return false, fmt.Errorf("reading: %w", err)
 	}
 
-	same, err := sameSettings(want, have)
+	same, err := sectionSame(s, want, have)
 	if err != nil {
 		return false, err
 	}
@@ -220,7 +220,7 @@ func (f *follower) syncSection(
 		return true, fmt.Errorf("reading after applying: %w", err)
 	}
 
-	same, err = sameSettings(want, have)
+	same, err = sectionSame(s, want, have)
 	if err != nil {
 		return true, err
 	}

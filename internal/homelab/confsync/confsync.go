@@ -38,7 +38,9 @@ import (
 //   - 1: custom rules, blocked services, safe search, browsing security,
 //     parental control, access lists.
 //   - 2: adds filter lists, DNS rewrites, and clients.
-const SchemaVersion = 2
+//   - 3: adds DNS settings, protection state, and the settings of the query
+//     log and of the statistics.
+const SchemaVersion = 3
 
 // BundlePath is the path of the bundle on the listener of the main server.
 const BundlePath = "/sync/v1/bundle"

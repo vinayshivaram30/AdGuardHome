@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"net/url"
 	"slices"
@@ -69,6 +70,16 @@ type fakeAPI struct {
 	// clients are the persistent clients in the form of the API.
 	clients []map[string]any
 
+	// dnsInfo is the response of GET /control/dns_info without the state of
+	// the protection.
+	dnsInfo map[string]json.RawMessage
+
+	// now returns the current time for the pause of the protection.
+	now func() (t time.Time)
+
+	// disabledUntil is the end of the pause of the protection, if any.
+	disabledUntil *time.Time
+
 	// writes are the paths of the write calls, in order.
 	writes []string
 
@@ -82,6 +93,9 @@ type fakeAPI struct {
 	// filteringEnabled and rewritesEnabled are the main switches.
 	filteringEnabled bool
 	rewritesEnabled  bool
+
+	// protectionEnabled is the main switch of the protection.
+	protectionEnabled bool
 
 	// notReady is true while the first-run setup is not done.
 	notReady bool
@@ -99,6 +113,45 @@ func defaultState() (state map[string]json.RawMessage) {
 		"access": json.RawMessage(
 			`{"allowed_clients":[],"disallowed_clients":[],"blocked_hosts":["version.bind"]}`,
 		),
+		"query_log": json.RawMessage(
+			`{"ignored":[],"interval":7776000000,"enabled":true,"ignored_enabled":false,` +
+				`"anonymize_client_ip":false}`,
+		),
+		"statistics": json.RawMessage(
+			`{"ignored":[],"interval":86400000,"enabled":true,"ignored_enabled":false}`,
+		),
+	}
+}
+
+// Members of the DNS settings that are not synchronized.  A server refuses to
+// get them in a call from the synchronization, see [fakeAPI.serveDNSConfig].
+const (
+	testUpstreamFile     = "/opt/own/upstreams.txt"
+	testDefaultLocalPTRs = `["192.0.2.53"]`
+)
+
+// defaultDNSInfo returns the DNS settings of a server after its first-run
+// setup, in the form of GET /control/dns_info.
+func defaultDNSInfo() (info map[string]json.RawMessage) {
+	return map[string]json.RawMessage{
+		"upstream_dns":                json.RawMessage(`["https://dns10.quad9.net/dns-query"]`),
+		"upstream_dns_file":           json.RawMessage(`""`),
+		"bootstrap_dns":               json.RawMessage(`["9.9.9.10","149.112.112.10"]`),
+		"fallback_dns":                json.RawMessage(`[]`),
+		"ratelimit":                   json.RawMessage(`20`),
+		"ratelimit_whitelist":         json.RawMessage(`[]`),
+		"blocking_mode":               json.RawMessage(`"default"`),
+		"blocking_ipv4":               json.RawMessage(`""`),
+		"blocking_ipv6":               json.RawMessage(`""`),
+		"upstream_mode":               json.RawMessage(`"load_balance"`),
+		"edns_cs_enabled":             json.RawMessage(`false`),
+		"edns_cs_use_custom":          json.RawMessage(`false`),
+		"edns_cs_custom_ip":           json.RawMessage(`""`),
+		"cache_size":                  json.RawMessage(`4194304`),
+		"cache_enabled":               json.RawMessage(`true`),
+		"dnssec_enabled":              json.RawMessage(`false`),
+		"local_ptr_upstreams":         json.RawMessage(`[]`),
+		"default_local_ptr_upstreams": json.RawMessage(testDefaultLocalPTRs),
 	}
 }
 
@@ -109,15 +162,18 @@ const defaultListURL = "https://lists.example/default.txt"
 // identifier of its first filter list.
 func newFakeAPI(firstID int) (api *fakeAPI) {
 	api = &fakeAPI{
-		mu:               &sync.Mutex{},
-		state:            defaultState(),
-		refuse:           map[string]bool{},
-		ignore:           map[string]bool{},
-		unreachable:      map[string]bool{},
-		nextID:           firstID,
-		interval:         24,
-		filteringEnabled: true,
-		rewritesEnabled:  true,
+		mu:                &sync.Mutex{},
+		state:             defaultState(),
+		refuse:            map[string]bool{},
+		ignore:            map[string]bool{},
+		unreachable:       map[string]bool{},
+		dnsInfo:           defaultDNSInfo(),
+		now:               time.Now,
+		nextID:            firstID,
+		interval:          24,
+		filteringEnabled:  true,
+		rewritesEnabled:   true,
+		protectionEnabled: true,
 	}
 
 	api.lists = append(api.lists, api.newList("Default list", defaultListURL))
@@ -236,6 +292,9 @@ func (api *fakeAPI) routes() (routes map[string]http.HandlerFunc) {
 		"GET /control/clients":                 api.serveClients,
 		"POST /control/clients/add":            api.serveClientAdd,
 		"POST /control/clients/delete":         api.serveClientDelete,
+		"GET /control/dns_info":                api.serveDNSInfo,
+		"POST /control/dns_config":             api.serveDNSConfig,
+		"POST /control/protection":             api.serveProtection,
 	}
 }
 
@@ -496,6 +555,116 @@ func (api *fakeAPI) serveClientDelete(w http.ResponseWriter, r *http.Request) {
 	api.clients = slices.Delete(api.clients, i, i+1)
 }
 
+// serveDNSInfo is the handler for GET /control/dns_info.  Like the real
+// server, it sets the protection to on when the pause is over.
+func (api *fakeAPI) serveDNSInfo(w http.ResponseWriter, _ *http.Request) {
+	if api.disabledUntil != nil && !api.now().Before(*api.disabledUntil) {
+		api.protectionEnabled, api.disabledUntil = true, nil
+	}
+
+	info := map[string]any{
+		"protection_enabled":        api.protectionEnabled,
+		"protection_disabled_until": api.disabledUntil,
+	}
+	for name, value := range api.dnsInfo {
+		info[name] = value
+	}
+
+	writeJSON(w, info)
+}
+
+// serveDNSConfig is the handler for POST /control/dns_config.  Like the real
+// server, it changes only the members that the request has.  Unlike the real
+// server, it refuses the members that the synchronization must never send.
+func (api *fakeAPI) serveDNSConfig(w http.ResponseWriter, r *http.Request) {
+	req := map[string]json.RawMessage{}
+	if !readJSON(w, r, &req) {
+		return
+	}
+
+	for name := range req {
+		if !keepDNSMember(name) {
+			http.Error(w, "member must not be sent: "+name, http.StatusBadRequest)
+
+			return
+		}
+	}
+
+	if api.refuse["dns_settings"] {
+		http.Error(w, "refused by the test", http.StatusBadRequest)
+
+		return
+	}
+
+	if api.ignore["dns_settings"] {
+		return
+	}
+
+	// Like the real server, keep the old addresses if their mode is not on in
+	// the request.
+	if !isJSONValue(req["blocking_mode"], `"custom_ip"`) {
+		delete(req, "blocking_ipv4")
+		delete(req, "blocking_ipv6")
+	}
+
+	if !isJSONValue(req["edns_cs_use_custom"], `true`) {
+		delete(req, "edns_cs_custom_ip")
+	}
+
+	maps.Copy(api.dnsInfo, req)
+}
+
+// serveProtection is the handler for POST /control/protection.
+func (api *fakeAPI) serveProtection(w http.ResponseWriter, r *http.Request) {
+	req := struct {
+		Enabled  bool `json:"enabled"`
+		Duration uint `json:"duration"`
+	}{}
+	if !readJSON(w, r, &req) {
+		return
+	}
+
+	switch {
+	case api.refuse["protection"]:
+		http.Error(w, "refused by the test", http.StatusBadRequest)
+	case req.Enabled && req.Duration > 0:
+		const msg = "Setting a duration is only allowed with protection disabling"
+		http.Error(w, msg, http.StatusBadRequest)
+	case req.Duration > 0:
+		until := api.now().Add(time.Duration(req.Duration) * time.Millisecond)
+		api.protectionEnabled, api.disabledUntil = false, &until
+	default:
+		api.protectionEnabled, api.disabledUntil = req.Enabled, nil
+	}
+}
+
+// setProtection sets the state of the protection as a user does on the
+// dashboard.  A pause of zero means no end.
+func (api *fakeAPI) setProtection(enabled bool, pause time.Duration) {
+	api.change(func() {
+		api.protectionEnabled, api.disabledUntil = enabled, nil
+		if pause > 0 {
+			until := api.now().Add(pause)
+			api.disabledUntil = &until
+		}
+	})
+}
+
+// setDNS sets one member of the DNS settings as a user does on the dashboard.
+func (api *fakeAPI) setDNS(name, value string) {
+	api.change(func() {
+		api.dnsInfo[name] = json.RawMessage(value)
+	})
+}
+
+// getDNS returns one member of the DNS settings.
+func (api *fakeAPI) getDNS(name string) (value string) {
+	api.mu.Lock()
+	defer api.mu.Unlock()
+
+	return string(api.dnsInfo[name])
+}
+
 // serveSimple serves the call if it is for a simple section.  api.mu must be
 // locked.
 func (api *fakeAPI) serveSimple(w http.ResponseWriter, r *http.Request) (ok bool) {
@@ -645,7 +814,8 @@ func requireSameState(tb testing.TB, mainAPI, followerAPI *fakeAPI) {
 	tb.Helper()
 
 	for _, s := range allSections() {
-		same, err := sameSettings(
+		same, err := sectionSame(
+			s,
 			[]byte(readSection(tb, mainAPI, s.name())),
 			[]byte(readSection(tb, followerAPI, s.name())),
 		)
