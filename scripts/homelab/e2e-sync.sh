@@ -317,8 +317,10 @@ check 'a change by hand on the follower is put back' wait_for 30 api_has "$fol_w
 check 'follower keeps its own password' runs "$fol_web" "$fol_pass"
 check_not 'the password of the main server does not work on the follower' \
 	runs "$fol_web" "$main_pass"
-check_not 'a follower does not listen on the sync port' \
-	docker exec "$fol" wget -q -T 2 -O /dev/null http://127.0.0.1:9618/sync/v1/bundle
+follower_sync_port_answers() {
+	docker exec "$fol" wget -q -T 2 -O /dev/null http://127.0.0.1:9618/sync/v1/bundle 2>/dev/null
+}
+check_not 'a follower does not listen on the sync port' follower_sync_port_answers
 
 # 7. A follower with a wrong token gets nothing.
 

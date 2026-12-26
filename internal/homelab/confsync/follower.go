@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"net"
 	"net/http"
 	"time"
 
@@ -17,6 +18,9 @@ import (
 const (
 	// fetchTimeout is the timeout of the whole request.
 	fetchTimeout = 10 * time.Second
+
+	// dialTimeout is the timeout of the connection to the main server.
+	dialTimeout = 5 * time.Second
 
 	// maxBundleSize is the maximum size of the bundle in bytes.
 	maxBundleSize = 8 * 1024 * 1024
@@ -47,22 +51,39 @@ type follower struct {
 // newFollower returns a follower.  No argument may be nil.
 func newFollower(l *slog.Logger, conf *Config, api *localAPI, st *status) (f *follower) {
 	return &follower{
-		logger: l,
-		api:    api,
-		status: st,
-		client: &http.Client{
-			Timeout: fetchTimeout,
-			// Do not follow a redirect: the request carries the token.
-			CheckRedirect: func(_ *http.Request, _ []*http.Request) (err error) {
-				return http.ErrUseLastResponse
-			},
-		},
+		logger:   l,
+		api:      api,
+		status:   st,
+		client:   newFetchClient(),
 		now:      time.Now,
 		url:      conf.MainURL.String() + BundlePath,
 		token:    conf.Token,
 		version:  conf.Version,
 		sections: allSections(),
 		interval: conf.Interval,
+	}
+}
+
+// newFetchClient returns the HTTP client for the requests to the main server.
+func newFetchClient() (c *http.Client) {
+	dialer := &net.Dialer{Timeout: dialTimeout}
+
+	return &http.Client{
+		Transport: &http.Transport{
+			// Connect directly, never through a proxy from the environment:
+			// the request carries the token.
+			Proxy:               nil,
+			DialContext:         dialer.DialContext,
+			TLSHandshakeTimeout: dialTimeout,
+			// There is one request per round, so a connection that is kept
+			// open has no use.  It would also keep a slot on the main server.
+			DisableKeepAlives: true,
+		},
+		Timeout: fetchTimeout,
+		// Do not follow a redirect: the request carries the token.
+		CheckRedirect: func(_ *http.Request, _ []*http.Request) (err error) {
+			return http.ErrUseLastResponse
+		},
 	}
 }
 
@@ -230,7 +251,14 @@ func (f *follower) fetch(ctx context.Context) (b *Bundle, err error) {
 
 	switch resp.StatusCode {
 	case http.StatusOK:
-		// Go on.
+		b, err = readBundle(resp.Body)
+		if err != nil {
+			return nil, err
+		}
+
+		f.bundle, f.etag = b, resp.Header.Get("ETag")
+
+		return b, nil
 	case http.StatusNotModified:
 		if f.bundle == nil {
 			return nil, errors.Error("main server sent status 304 without a request for it")
@@ -240,8 +268,11 @@ func (f *follower) fetch(ctx context.Context) (b *Bundle, err error) {
 	default:
 		return nil, fmt.Errorf("main server sent status %d", resp.StatusCode)
 	}
+}
 
-	data, err := io.ReadAll(io.LimitReader(resp.Body, maxBundleSize+1))
+// readBundle reads a bundle from r.
+func readBundle(r io.Reader) (b *Bundle, err error) {
+	data, err := io.ReadAll(io.LimitReader(r, maxBundleSize+1))
 	if err != nil {
 		return nil, fmt.Errorf("reading response: %w", err)
 	}
@@ -255,8 +286,6 @@ func (f *follower) fetch(ctx context.Context) (b *Bundle, err error) {
 	if err != nil {
 		return nil, fmt.Errorf("decoding bundle: %w", err)
 	}
-
-	f.bundle, f.etag = b, resp.Header.Get("ETag")
 
 	return b, nil
 }

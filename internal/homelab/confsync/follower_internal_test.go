@@ -1,6 +1,9 @@
 package confsync
 
 import (
+	"io"
+	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
@@ -242,4 +245,89 @@ func TestFollower_sync_sectionErrors(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, roundApplied, res)
 	requireSameState(t, mainAPI, followerAPI)
+}
+
+func TestReadBundle(t *testing.T) {
+	t.Parallel()
+
+	b, err := readBundle(strings.NewReader(`{"schema":1,"version":"v1.0.3","sections":{"a":[1]}}`))
+	require.NoError(t, err)
+	assert.Equal(t, 1, b.Schema)
+	assert.Equal(t, "v1.0.3", b.Version)
+	assert.JSONEq(t, `[1]`, string(b.Sections["a"]))
+
+	_, err = readBundle(strings.NewReader(`<html>not a bundle</html>`))
+	assert.ErrorContains(t, err, "decoding bundle")
+
+	_, err = readBundle(io.LimitReader(neverEnding('x'), maxBundleSize+10))
+	assert.ErrorContains(t, err, "bundle is larger than")
+}
+
+// neverEnding is a reader that gives the same byte forever.
+type neverEnding byte
+
+// type check
+var _ io.Reader = neverEnding(0)
+
+// Read implements the [io.Reader] interface for neverEnding.
+func (b neverEnding) Read(p []byte) (n int, err error) {
+	for i := range p {
+		p[i] = byte(b)
+	}
+
+	return len(p), nil
+}
+
+func TestFollower_sync_mainIsNotOurServer(t *testing.T) {
+	t.Parallel()
+
+	testCases := []struct {
+		handler    http.HandlerFunc
+		name       string
+		wantErrMsg string
+	}{{
+		name: "redirect_is_not_followed",
+		handler: func(w http.ResponseWriter, r *http.Request) {
+			http.Redirect(w, r, "http://192.0.2.1/steal-the-token", http.StatusFound)
+		},
+		wantErrMsg: "status 302",
+	}, {
+		name: "not_json",
+		handler: func(w http.ResponseWriter, _ *http.Request) {
+			_, _ = io.WriteString(w, "<html>a login page</html>")
+		},
+		wantErrMsg: "decoding bundle",
+	}, {
+		name: "not_modified_without_request",
+		handler: func(w http.ResponseWriter, _ *http.Request) {
+			w.WriteHeader(http.StatusNotModified)
+		},
+		wantErrMsg: "status 304 without a request for it",
+	}, {
+		name: "bundle_without_sections",
+		handler: func(w http.ResponseWriter, _ *http.Request) {
+			_, _ = io.WriteString(w, `{"schema":1,"version":"`+testVersion+`","sections":{}}`)
+		},
+		wantErrMsg: "bad bundle: bundle has no section",
+	}}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			srv := httptest.NewServer(tc.handler)
+			t.Cleanup(srv.Close)
+
+			followerAPI := newFakeAPI()
+			addr := strings.TrimPrefix(srv.URL, "http://")
+			f, _ := newTestFollower(t, followerAPI, addr, testToken, testVersion)
+			ctx := testutil.ContextWithTimeout(t, testTimeout)
+
+			res, err := f.sync(ctx)
+			require.Error(t, err)
+			assert.Equal(t, roundFailed, res)
+			assert.ErrorContains(t, err, tc.wantErrMsg)
+			assert.Zero(t, followerAPI.writeCount())
+		})
+	}
 }
