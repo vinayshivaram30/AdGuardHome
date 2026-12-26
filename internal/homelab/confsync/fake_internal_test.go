@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/AdguardTeam/AdGuardHome/internal/homelab/localapi"
 	"github.com/AdguardTeam/golibs/logutil/slogutil"
 	"github.com/AdguardTeam/golibs/testutil"
 	"github.com/stretchr/testify/require"
@@ -737,7 +738,7 @@ func startTestMain(tb testing.TB, api http.Handler, ver string) (s *MainServer, 
 
 	st = newStatus(RoleMain)
 	ctx := testutil.ContextWithTimeout(tb, testTimeout)
-	s, err := StartMain(ctx, testLogger, conf, newLocalAPI(api), st)
+	s, err := StartMain(ctx, testLogger, conf, localapi.New(api), st)
 	require.NoError(tb, err)
 
 	tb.Cleanup(func() {
@@ -770,7 +771,7 @@ func newTestFollower(
 
 	st = newStatus(RoleFollower)
 
-	return newFollower(testLogger, conf, newLocalAPI(api), st), st
+	return newFollower(testLogger, conf, localapi.New(api), st), st
 }
 
 // newTestPair returns a main server and a follower with their fake APIs.  The
@@ -797,7 +798,7 @@ func readSection(tb testing.TB, api *fakeAPI, name string) (state string) {
 			continue
 		}
 
-		data, err := s.read(ctx, newLocalAPI(api))
+		data, err := s.read(ctx, localapi.New(api))
 		require.NoError(tb, err)
 
 		return string(data)

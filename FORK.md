@@ -40,6 +40,7 @@ modification that the licence requires. All changes are listed below.
 |--------|-------|-----------------------|
 | Our own image build and its end-to-end test | `docker/homelab.Dockerfile`, `docker/homelab.Dockerfile.dockerignore`, `scripts/homelab/build-image.sh`, `scripts/homelab/e2e.sh` | None. Build and test only. The image runs with `--no-check-update`, because the built-in updater installs upstream's binary. |
 | Synchronization of settings between servers, see below | New package `internal/homelab/confsync`. Connecting lines: 6 in `internal/home/home.go`. | None unless `DNSHOME_SYNC_ROLE` is set. |
+| Pause of the blocking for one client, see below | New packages `internal/homelab/clientpause` and `internal/homelab/localapi`. Connecting lines: 5 in `internal/home/home.go`. | None unless `DNSHOME_CONTROL_ADDR` is set. |
 | Metrics page, see below | New package `internal/homelab/metrics`. Connecting lines: 4 in `internal/home/dns.go`, 4 in `internal/home/home.go`. | None unless `DNSHOME_METRICS_ADDR` is set. |
 
 ### Metrics page
@@ -179,10 +180,67 @@ and on the main server `dnshome_sync_bundle_requests_total{result}`.
 
 Test: `scripts/homelab/e2e-sync.sh IMAGE`.
 
+### Pause of the blocking for one client
+
+Upstream can pause the protection with a timer for all clients only. This fork
+can pause it for one persistent client, for example: no blocking for the TV for
+10 minutes.
+
+The fork does not change the code that filters. At the start of a pause it
+keeps a copy of the settings of the client and sets the switches of the client
+to off, through the HTTP API of the server, inside the process. At the end it
+puts the copy back. The synchronization carries both changes to the followers.
+
+Off by default. Settings, on the main server only:
+
+| Variable | Value |
+|---|---|
+| `DNSHOME_CONTROL_ADDR` | Address to listen on, for example `0.0.0.0:9619` |
+| `DNSHOME_CONTROL_TOKEN_FILE` | Path of a file with a token of 32 or more characters. Not the token of the synchronization. |
+| `DNSHOME_CONTROL_STATE_FILE` | Absolute path of the file that keeps the running pauses, in a folder that stays after a restart |
+
+Calls, each with the header `Authorization: Bearer <token>`:
+
+| Call | Meaning |
+|---|---|
+| `POST /control/v1/clients/{name}/pause` with `{"minutes": 10}` | Start a pause, or set a new end for a running pause. 1 to 240 minutes. |
+| `DELETE /control/v1/clients/{name}/pause` | End the pause now |
+| `GET /control/v1/pauses` | List of the running pauses with their ends |
+
+`{name}` is the name of a persistent client that exists. The calls do not make
+clients.
+
+Rules of behaviour:
+
+- During a pause the client has no blocklists, no custom rules, no blocked
+  services, no safe search, no browsing security and no parental control. The
+  server also does not use the DNS rewrites for the client.
+- The pause is written to the state file before the client is changed. After a
+  restart, a pause that is over is ended at once, and a pause that still runs
+  continues. A client does not stay without blocking because of a restart.
+- If the settings cannot be put back, the server tries again every 15 seconds
+  and counts the error.
+- A change of the settings of the client on the dashboard during a pause is
+  lost at the end of the pause: the settings from before the pause come back.
+- If the client gets a new name during a pause, the settings go back to the
+  client with the same identifiers. If the client is removed, the pause is
+  dropped.
+- The server must see the device as itself. A device that asks through another
+  resolver, for example the relay of a router, cannot be paused alone.
+- A follower refuses to start the control port.
+
+Security: a call with the token can switch the blocking of a client off for up
+to 4 hours. It cannot read or change other settings. The port uses plain HTTP,
+so publish it only on a network that encrypts the traffic between the
+machines.
+
+Metrics: `dnshome_clientpause_active`, `dnshome_clientpause_started_total`,
+`dnshome_clientpause_ended_total`, `dnshome_clientpause_restore_errors_total`.
+
+Test: `scripts/homelab/e2e-pause.sh IMAGE`.
+
 ## Planned changes
 
 Gaps confirmed in the source at `v1.0.3`:
 
-1. Pause of protection with a timer for one client (upstream has it only for
-   all clients).
-2. Settings loaded from a file in git, read-only at run time.
+1. Settings loaded from a file in git, read-only at run time.

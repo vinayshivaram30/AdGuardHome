@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"fmt"
 	"slices"
+
+	"github.com/AdguardTeam/AdGuardHome/internal/homelab/localapi"
 )
 
 // Bundle is the data that a follower fetches from the main server.
@@ -23,7 +25,7 @@ type Bundle struct {
 // buildBundle reads the sections from the API of this server.
 func buildBundle(
 	ctx context.Context,
-	api *localAPI,
+	api *localapi.API,
 	sections []section,
 	ver string,
 ) (b *Bundle, err error) {

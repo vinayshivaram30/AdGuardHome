@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/AdguardTeam/AdGuardHome/internal/homelab/localapi"
 	"github.com/AdguardTeam/golibs/errors"
 )
 
@@ -47,7 +48,7 @@ func (filterListsSection) name() (n string) {
 // read implements the [section] interface for filterListsSection.
 func (filterListsSection) read(
 	ctx context.Context,
-	api *localAPI,
+	api *localapi.API,
 ) (state json.RawMessage, err error) {
 	st, err := getJSON[filterListsState](ctx, api, "/control/filtering/status")
 	if err != nil {
@@ -80,7 +81,7 @@ func remoteLists(lists []filterList) (remote []filterList) {
 // apply implements the [section] interface for filterListsSection.
 func (filterListsSection) apply(
 	ctx context.Context,
-	api *localAPI,
+	api *localapi.API,
 	wantData json.RawMessage,
 	haveData json.RawMessage,
 ) (err error) {
@@ -92,7 +93,7 @@ func (filterListsSection) apply(
 
 	var errs []error
 	if want.Enabled != have.Enabled || want.Interval != have.Interval {
-		_, err = api.do(ctx, http.MethodPost, "/control/filtering/config", map[string]any{
+		_, err = api.Do(ctx, http.MethodPost, "/control/filtering/config", map[string]any{
 			"enabled":  want.Enabled,
 			"interval": want.Interval,
 		})
@@ -110,7 +111,7 @@ func (filterListsSection) apply(
 // not stop the other lists.
 func applyLists(
 	ctx context.Context,
-	api *localAPI,
+	api *localapi.API,
 	want []filterList,
 	have []filterList,
 	whitelist bool,
@@ -120,7 +121,7 @@ func applyLists(
 
 	for _, h := range have {
 		if _, ok := wantByURL[h.URL]; !ok {
-			_, err := api.do(ctx, http.MethodPost, "/control/filtering/remove_url", map[string]any{
+			_, err := api.Do(ctx, http.MethodPost, "/control/filtering/remove_url", map[string]any{
 				"url":       h.URL,
 				"whitelist": whitelist,
 			})
@@ -143,8 +144,8 @@ func applyLists(
 
 // addList adds the list l to this server.  The server downloads the list
 // during the call.
-func addList(ctx context.Context, api *localAPI, l filterList, whitelist bool) (err error) {
-	_, err = api.do(ctx, http.MethodPost, "/control/filtering/add_url", map[string]any{
+func addList(ctx context.Context, api *localapi.API, l filterList, whitelist bool) (err error) {
+	_, err = api.Do(ctx, http.MethodPost, "/control/filtering/add_url", map[string]any{
 		"name":      l.Name,
 		"url":       l.URL,
 		"whitelist": whitelist,
@@ -158,8 +159,8 @@ func addList(ctx context.Context, api *localAPI, l filterList, whitelist bool) (
 }
 
 // setList sets the name and the state of the list with the URL of l.
-func setList(ctx context.Context, api *localAPI, l filterList, whitelist bool) (err error) {
-	_, err = api.do(ctx, http.MethodPost, "/control/filtering/set_url", map[string]any{
+func setList(ctx context.Context, api *localapi.API, l filterList, whitelist bool) (err error) {
+	_, err = api.Do(ctx, http.MethodPost, "/control/filtering/set_url", map[string]any{
 		"url":       l.URL,
 		"whitelist": whitelist,
 		"data":      l,
@@ -205,7 +206,7 @@ func (rewritesSection) name() (n string) {
 // read implements the [section] interface for rewritesSection.
 func (rewritesSection) read(
 	ctx context.Context,
-	api *localAPI,
+	api *localapi.API,
 ) (state json.RawMessage, err error) {
 	settings, err := getJSON[rewriteSettings](ctx, api, "/control/rewrite/settings")
 	if err != nil {
@@ -230,7 +231,7 @@ func (rewritesSection) read(
 // apply implements the [section] interface for rewritesSection.
 func (rewritesSection) apply(
 	ctx context.Context,
-	api *localAPI,
+	api *localapi.API,
 	wantData json.RawMessage,
 	haveData json.RawMessage,
 ) (err error) {
@@ -242,7 +243,7 @@ func (rewritesSection) apply(
 
 	var errs []error
 	if want.Enabled != have.Enabled {
-		_, err = api.do(
+		_, err = api.Do(
 			ctx,
 			http.MethodPut,
 			"/control/rewrite/settings/update",
@@ -258,14 +259,14 @@ func (rewritesSection) apply(
 	// and added again.
 	for _, h := range have.Entries {
 		if w, ok := wantByKey[h.key()]; !ok || w != h {
-			_, err = api.do(ctx, http.MethodPost, "/control/rewrite/delete", h)
+			_, err = api.Do(ctx, http.MethodPost, "/control/rewrite/delete", h)
 			errs = append(errs, err)
 		}
 	}
 
 	for _, w := range want.Entries {
 		if h, ok := haveByKey[w.key()]; !ok || h != w {
-			_, err = api.do(ctx, http.MethodPost, "/control/rewrite/add", w)
+			_, err = api.Do(ctx, http.MethodPost, "/control/rewrite/add", w)
 			errs = append(errs, err)
 		}
 	}
@@ -292,7 +293,7 @@ func (clientsSection) name() (n string) {
 // read implements the [section] interface for clientsSection.
 func (clientsSection) read(
 	ctx context.Context,
-	api *localAPI,
+	api *localapi.API,
 ) (state json.RawMessage, err error) {
 	type clientsResp struct {
 		Clients []map[string]json.RawMessage `json:"clients"`
@@ -326,7 +327,7 @@ func (clientsSection) read(
 // server refuses when it is done with two updates.
 func (clientsSection) apply(
 	ctx context.Context,
-	api *localAPI,
+	api *localapi.API,
 	wantData json.RawMessage,
 	haveData json.RawMessage,
 ) (err error) {
@@ -346,7 +347,7 @@ func (clientsSection) apply(
 	var errs []error
 	for _, h := range have {
 		if w, ok := wantByName[h.name]; !ok || !w.same(h) {
-			_, err = api.do(ctx, http.MethodPost, "/control/clients/delete", map[string]string{
+			_, err = api.Do(ctx, http.MethodPost, "/control/clients/delete", map[string]string{
 				"name": h.name,
 			})
 			errs = append(errs, err)
@@ -355,7 +356,7 @@ func (clientsSection) apply(
 
 	for _, w := range want {
 		if h, ok := haveByName[w.name]; !ok || !w.same(h) {
-			_, err = api.do(ctx, http.MethodPost, "/control/clients/add", w.data)
+			_, err = api.Do(ctx, http.MethodPost, "/control/clients/add", w.data)
 			errs = append(errs, err)
 		}
 	}
@@ -411,8 +412,8 @@ func decodeClients(data json.RawMessage) (clients []namedClient, err error) {
 }
 
 // getJSON calls the GET method of the API at path and decodes the response.
-func getJSON[T any](ctx context.Context, api *localAPI, path string) (v T, err error) {
-	resp, err := api.do(ctx, http.MethodGet, path, nil)
+func getJSON[T any](ctx context.Context, api *localapi.API, path string) (v T, err error) {
+	resp, err := api.Do(ctx, http.MethodGet, path, nil)
 	if err != nil {
 		return v, err
 	}

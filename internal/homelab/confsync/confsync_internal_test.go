@@ -1,8 +1,6 @@
 package confsync
 
 import (
-	"io"
-	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
@@ -208,58 +206,4 @@ func TestStartFromEnv(t *testing.T) {
 
 		require.NotPanics(t, func() { StartFromEnv(ctx, testLogger, api) })
 	})
-}
-
-func TestLocalAPI_do(t *testing.T) {
-	t.Parallel()
-
-	var gotContentType, gotRemoteAddr, gotBody string
-	h := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		gotContentType = r.Header.Get("Content-Type")
-		gotRemoteAddr = r.RemoteAddr
-
-		body, _ := io.ReadAll(r.Body)
-		gotBody = string(body)
-
-		switch r.URL.Path {
-		case "/ok":
-			_, _ = w.Write([]byte(`{"a":1}`))
-		case "/empty":
-			// Write nothing: the status is 200.
-		case "/redirect":
-			http.Redirect(w, r, "/install.html", http.StatusFound)
-		default:
-			http.Error(w, strings.Repeat("e", 300), http.StatusBadRequest)
-		}
-	})
-
-	api := newLocalAPI(h)
-	ctx := testutil.ContextWithTimeout(t, testTimeout)
-
-	resp, err := api.do(ctx, http.MethodGet, "/ok", nil)
-	require.NoError(t, err)
-	assert.Equal(t, `{"a":1}`, string(resp))
-	assert.Empty(t, gotContentType, "a request without a body has no content type")
-	assert.Equal(t, "127.0.0.1:0", gotRemoteAddr)
-
-	resp, err = api.do(ctx, http.MethodPost, "/ok", map[string]int{"b": 2})
-	require.NoError(t, err)
-	assert.Equal(t, `{"a":1}`, string(resp))
-	assert.Equal(t, "application/json", gotContentType)
-	assert.JSONEq(t, `{"b":2}`, gotBody)
-
-	resp, err = api.do(ctx, http.MethodGet, "/empty", nil)
-	require.NoError(t, err)
-	assert.Empty(t, resp)
-
-	_, err = api.do(ctx, http.MethodGet, "/redirect", nil)
-	assert.ErrorContains(t, err, "GET /redirect: status 302")
-
-	_, err = api.do(ctx, http.MethodPut, "/bad", nil)
-	require.Error(t, err)
-	assert.ErrorContains(t, err, "PUT /bad: status 400: eee")
-	assert.Less(t, len(err.Error()), 260, "a long response is cut in the error")
-
-	_, err = api.do(ctx, http.MethodPost, "/ok", make(chan int))
-	assert.ErrorContains(t, err, "encoding request")
 }

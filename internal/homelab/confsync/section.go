@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"net/http"
 	"time"
+
+	"github.com/AdguardTeam/AdGuardHome/internal/homelab/localapi"
 )
 
 // section is one group of settings that is synchronized as a unit.
@@ -14,11 +16,11 @@ type section interface {
 	name() (n string)
 
 	// read returns the settings of the section on this server as JSON.
-	read(ctx context.Context, api *localAPI) (state json.RawMessage, err error)
+	read(ctx context.Context, api *localapi.API) (state json.RawMessage, err error)
 
 	// apply changes the settings of the section on this server from have to
 	// want.  Both are results of read, want from the main server.
-	apply(ctx context.Context, api *localAPI, want, have json.RawMessage) (err error)
+	apply(ctx context.Context, api *localapi.API, want, have json.RawMessage) (err error)
 }
 
 // comparer is a section with a rule of its own for when two states are the
@@ -72,9 +74,9 @@ func (s *simpleSection) name() (n string) {
 // read implements the [section] interface for *simpleSection.
 func (s *simpleSection) read(
 	ctx context.Context,
-	api *localAPI,
+	api *localapi.API,
 ) (state json.RawMessage, err error) {
-	resp, err := api.do(ctx, http.MethodGet, s.readPath, nil)
+	resp, err := api.Do(ctx, http.MethodGet, s.readPath, nil)
 	if err != nil {
 		return nil, err
 	}
@@ -101,7 +103,7 @@ func (s *simpleSection) read(
 // apply implements the [section] interface for *simpleSection.
 func (s *simpleSection) apply(
 	ctx context.Context,
-	api *localAPI,
+	api *localapi.API,
 	want json.RawMessage,
 	_ json.RawMessage,
 ) (err error) {
@@ -110,7 +112,7 @@ func (s *simpleSection) apply(
 		body = map[string]json.RawMessage{s.writeField: want}
 	}
 
-	_, err = api.do(ctx, s.writeMethod, s.writePath, body)
+	_, err = api.Do(ctx, s.writeMethod, s.writePath, body)
 
 	return err
 }

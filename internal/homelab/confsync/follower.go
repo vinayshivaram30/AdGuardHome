@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"time"
 
+	"github.com/AdguardTeam/AdGuardHome/internal/homelab/localapi"
 	"github.com/AdguardTeam/golibs/errors"
 	"github.com/AdguardTeam/golibs/logutil/slogutil"
 )
@@ -34,7 +35,7 @@ const startDelay = 2 * time.Second
 // server.
 type follower struct {
 	logger   *slog.Logger
-	api      *localAPI
+	api      *localapi.API
 	status   *status
 	client   *http.Client
 	now      func() (t time.Time)
@@ -49,7 +50,7 @@ type follower struct {
 }
 
 // newFollower returns a follower.  No argument may be nil.
-func newFollower(l *slog.Logger, conf *Config, api *localAPI, st *status) (f *follower) {
+func newFollower(l *slog.Logger, conf *Config, api *localapi.API, st *status) (f *follower) {
 	return &follower{
 		logger:   l,
 		api:      api,
@@ -146,7 +147,7 @@ func (f *follower) logResult(ctx context.Context, res string, err error) {
 // sync fetches the bundle and applies the sections that differ.  It returns
 // the result of the round.
 func (f *follower) sync(ctx context.Context) (res string, err error) {
-	if !f.api.ready(ctx) {
+	if !f.api.Ready(ctx) {
 		return roundNotReady, nil
 	}
 

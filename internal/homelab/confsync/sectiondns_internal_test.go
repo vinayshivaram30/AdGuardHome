@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/AdguardTeam/AdGuardHome/internal/homelab/localapi"
 	"github.com/AdguardTeam/golibs/testutil"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -167,7 +168,7 @@ func TestDNSSettingsSection_apply_forbiddenMembers(t *testing.T) {
 	}`)
 
 	// The fake API refuses the call if it gets one of the members.
-	err := dnsSettingsSection{}.apply(ctx, newLocalAPI(followerAPI), want, nil)
+	err := dnsSettingsSection{}.apply(ctx, localapi.New(followerAPI), want, nil)
 	require.NoError(t, err)
 
 	assert.Equal(t, `5`, followerAPI.getDNS("ratelimit"))
@@ -175,7 +176,7 @@ func TestDNSSettingsSection_apply_forbiddenMembers(t *testing.T) {
 	assert.Equal(t, testDefaultLocalPTRs, followerAPI.getDNS("default_local_ptr_upstreams"))
 	assert.JSONEq(t, `{"enabled":true}`, readSection(t, followerAPI, "protection"))
 
-	err = dnsSettingsSection{}.apply(ctx, newLocalAPI(followerAPI), json.RawMessage(`[1]`), nil)
+	err = dnsSettingsSection{}.apply(ctx, localapi.New(followerAPI), json.RawMessage(`[1]`), nil)
 	assert.ErrorContains(t, err, "decoding the dns settings")
 }
 
@@ -385,16 +386,16 @@ func TestProtectionSection_pauseOver(t *testing.T) {
 
 	mainAPI.setProtection(false, time.Minute)
 
-	want, err := s.read(ctx, newLocalAPI(mainAPI))
+	want, err := s.read(ctx, localapi.New(mainAPI))
 	require.NoError(t, err)
 
-	have, err := s.read(ctx, newLocalAPI(followerAPI))
+	have, err := s.read(ctx, localapi.New(followerAPI))
 	require.NoError(t, err)
 
-	err = s.apply(ctx, newLocalAPI(followerAPI), want, have)
+	err = s.apply(ctx, localapi.New(followerAPI), want, have)
 	require.NoError(t, err)
 
-	have, err = s.read(ctx, newLocalAPI(followerAPI))
+	have, err = s.read(ctx, localapi.New(followerAPI))
 	require.NoError(t, err)
 	assert.JSONEq(t, string(want), string(have))
 
@@ -402,7 +403,7 @@ func TestProtectionSection_pauseOver(t *testing.T) {
 	// not start a pause without an end.
 	now = now.Add(2 * time.Minute)
 
-	have, err = s.read(ctx, newLocalAPI(followerAPI))
+	have, err = s.read(ctx, localapi.New(followerAPI))
 	require.NoError(t, err)
 	assert.JSONEq(t, `{"enabled":true}`, string(have))
 
@@ -410,14 +411,14 @@ func TestProtectionSection_pauseOver(t *testing.T) {
 	require.NoError(t, err)
 	assert.True(t, same)
 
-	err = s.apply(ctx, newLocalAPI(followerAPI), want, have)
+	err = s.apply(ctx, localapi.New(followerAPI), want, have)
 	require.NoError(t, err)
 
-	have, err = s.read(ctx, newLocalAPI(followerAPI))
+	have, err = s.read(ctx, localapi.New(followerAPI))
 	require.NoError(t, err)
 	assert.JSONEq(t, `{"enabled":true}`, string(have))
 
-	err = s.apply(ctx, newLocalAPI(followerAPI), json.RawMessage(`[`), have)
+	err = s.apply(ctx, localapi.New(followerAPI), json.RawMessage(`[`), have)
 	assert.ErrorContains(t, err, "decoding the protection state")
 }
 
