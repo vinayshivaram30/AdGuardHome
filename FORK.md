@@ -1,5 +1,11 @@
 # About this fork
 
+Name of this fork: **Squelch**. In a radio, the squelch circuit mutes the noise
+and lets the signal through. The image is `homelab/squelch`. The program inside
+still has the upstream name and the upstream module path, so that a new
+upstream release merges without conflicts. The names of our settings
+(`DNSHOME_...`) and of our metrics (`dnshome_...`) do not change.
+
 This repository is a fork of [AdGuard Home](https://github.com/AdguardTeam/AdGuardHome).
 The licence is GPL-3.0, the same as upstream. See `LICENSE.txt`.
 

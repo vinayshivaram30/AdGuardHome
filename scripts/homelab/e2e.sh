@@ -7,7 +7,7 @@
 #
 # Usage:
 #
-#	sh ./scripts/homelab/e2e.sh homelab/dns-home:1.0.3-home.1
+#	sh ./scripts/homelab/e2e.sh homelab/squelch:1.0.3-home.6
 #
 # Needs: docker, curl, dig, jq, openssl.  Needs internet access, because the
 # test resolves real names and downloads the default filter list.
@@ -28,8 +28,8 @@ web_port="${WEB_PORT:-13000}"
 metrics_port="${METRICS_PORT:-19617}"
 readonly image expect_version dns_port web_port metrics_port
 
-name="dns-home-e2e-$$"
-name_plain="dns-home-e2e-plain-$$"
+name="squelch-e2e-$$"
+name_plain="squelch-e2e-plain-$$"
 base="http://127.0.0.1:${web_port}"
 metrics_url="http://127.0.0.1:${metrics_port}/metrics"
 user='e2e'

@@ -12,7 +12,7 @@
 set -e -f -u
 
 version="${VERSION:?set VERSION, for example v1.0.3-home.1}"
-image="${IMAGE:-homelab/dns-home}"
+image="${IMAGE:-homelab/squelch}"
 readonly version image
 
 commit_time="$(git log -1 --pretty=%ct)"
