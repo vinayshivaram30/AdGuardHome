@@ -98,7 +98,7 @@ It is off by default. Settings, as environment variables:
 
 Make a token with `openssl rand -hex 32`. Give the file the mode 600.
 
-What is synchronized now (steps A and B of three):
+What is synchronized:
 
 - custom filtering rules;
 - blocklists and allowlists (address, name, on/off), the main switch of the
@@ -108,10 +108,25 @@ What is synchronized now (steps A and B of three):
 - browsing security and parental control;
 - DNS rewrites and their main switch;
 - access lists (allowed clients, disallowed clients, blocked hosts);
-- persistent clients, which hold the settings of single devices.
+- persistent clients, which hold the settings of single devices;
+- DNS settings: upstream, bootstrap and fallback servers, upstream mode, rate
+  limit, cache, blocking mode, DNSSEC, EDNS client subnet, the switch for
+  IPv6, and the servers for private reverse DNS;
+- protection: on, off, and pause with a timer;
+- settings of the query log and of the statistics: on/off, retention time,
+  ignored names, and anonymized client addresses.
 
-Planned for step C: DNS settings, protection on/off and pause, settings of the
-query log and of the statistics.
+Notes on the DNS settings and the protection:
+
+- The path of a file with upstream servers (`upstream_dns_file`) is not
+  synchronized. A follower removes it from each bundle before it applies the
+  DNS settings, so a main server cannot make a follower read a file.
+- A follower restarts its DNS service for a moment when a DNS setting changes
+  that needs a restart. This is the same as a change on the dashboard.
+- A pause of the protection reaches a follower in at most one interval. It
+  ends at the same clock time on all servers, and each server sets the
+  protection to on by itself at the end. Keep the clocks of the servers
+  correct.
 
 Notes on the lists:
 
@@ -124,8 +139,8 @@ Notes on the lists:
   removals come before all additions. So two clients can exchange an address.
 
 Never synchronized: listen addresses and ports, users and passwords, TLS
-settings and certificates, DHCP, the data of the query log and of the
-statistics, language and theme.
+settings and certificates, DHCP, the file with upstream servers, the data of
+the query log and of the statistics, language and theme.
 
 Rules of behaviour:
 
@@ -135,7 +150,7 @@ Rules of behaviour:
   answer DNS.
 - A follower only applies a bundle from a main server with the same major and
   minor version and the same bundle format. During an update of the servers one
-  at a time, a follower waits. The bundle format is now version 2.
+  at a time, a follower waits. The bundle format is now version 3.
 - The roles never change by themselves. To replace a main server, change the
   role of one follower and the URL of the others.
 - A follower waits until its first-run setup is done. The synchronization never
@@ -158,7 +173,6 @@ Test: `scripts/homelab/e2e-sync.sh IMAGE`.
 
 Gaps confirmed in the source at `v1.0.3`:
 
-1. Step C of the synchronization, see above.
-2. Pause of protection with a timer for one client (upstream has it only for
+1. Pause of protection with a timer for one client (upstream has it only for
    all clients).
-3. Settings loaded from a file in git, read-only at run time.
+2. Settings loaded from a file in git, read-only at run time.

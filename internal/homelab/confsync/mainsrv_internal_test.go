@@ -279,6 +279,10 @@ dnshome_sync_section_errors_total{section="parental"} 0
 dnshome_sync_section_errors_total{section="rewrites"} 0
 dnshome_sync_section_errors_total{section="access"} 1
 dnshome_sync_section_errors_total{section="clients"} 0
+dnshome_sync_section_errors_total{section="dns_settings"} 0
+dnshome_sync_section_errors_total{section="protection"} 0
+dnshome_sync_section_errors_total{section="query_log"} 0
+dnshome_sync_section_errors_total{section="statistics"} 0
 `, b.String())
 
 	// The page of the collector shows the metrics.

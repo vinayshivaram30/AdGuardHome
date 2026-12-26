@@ -380,6 +380,83 @@ check 'follower follows clients that exchange an address' wait_for 30 api_has "$
 check 'follower is in sync after the changes and removals' \
 	wait_for 30 metric_is "$fol_metrics" 'dnshome_sync_in_sync' 1
 
+# 3c. DNS settings, protection, and the settings of the query log and of the
+# statistics.
+
+on_main POST /control/dns_config \
+	'{"ratelimit": 0, "upstream_dns": ["https://dns10.quad9.net/dns-query", "https://dns.cloudflare.com/dns-query"], "bootstrap_dns": ["9.9.9.10", "1.1.1.1"], "upstream_mode": "parallel", "cache_size": 8388608, "dnssec_enabled": true, "blocking_mode": "custom_ip", "blocking_ipv4": "192.0.2.99", "blocking_ipv6": "2001:db8::99"}'
+
+check 'follower gets the DNS settings' wait_for 30 api_has "$fol_web" "$fol_pass" \
+	/control/dns_info '.ratelimit == 0 and .upstream_mode == "parallel" and .cache_size == 8388608 and .dnssec_enabled == true and .upstream_dns == ["https://dns10.quad9.net/dns-query", "https://dns.cloudflare.com/dns-query"] and .bootstrap_dns == ["9.9.9.10", "1.1.1.1"]'
+check 'follower gets the blocking mode' api_has "$fol_web" "$fol_pass" \
+	/control/dns_info '.blocking_mode == "custom_ip" and .blocking_ipv4 == "192.0.2.99" and .blocking_ipv6 == "2001:db8::99"'
+check 'the DNS of the follower blocks with the address from the main server' \
+	wait_for 10 follower_answer_is e2e-sync-blocked.example 192.0.2.99
+check 'the DNS of the follower resolves with the upstream servers from the main server' \
+	wait_for 20 follower_resolves example.net
+
+on_main POST /control/dns_config '{"blocking_mode": "default"}'
+check 'follower gets the blocking mode back' wait_for 30 api_has "$fol_web" "$fol_pass" \
+	/control/dns_info '.blocking_mode == "default"'
+check 'the DNS of the follower blocks a name of a blocklist' \
+	wait_for 20 follower_blocks doubleclick.net
+
+# pause_end PORT PASSWORD prints the end of the pause of the protection in
+# seconds since the epoch.  It fails if the server has no pause.
+pause_end() {
+	api "$1" "$2" GET /control/dns_info |
+		jq -e -r '.protection_disabled_until | sub("\\.[0-9]+"; "") | fromdateiso8601'
+}
+
+pause_ends_match() {
+	end_main="$(pause_end "$main_web" "$main_pass")" || return 1
+	end_fol="$(pause_end "$fol_web" "$fol_pass")" || return 1
+	end_diff="$((end_main - end_fol))"
+	[ "${end_diff#-}" -le 5 ]
+}
+
+on_main POST /control/protection '{"enabled": false, "duration": 600000}'
+check 'follower gets the pause of the protection' wait_for 30 api_has "$fol_web" "$fol_pass" \
+	/control/dns_info '.protection_enabled == false and .protection_disabled_until != null'
+check 'the pause ends at the same time on both servers' pause_ends_match
+check 'the DNS of the follower does not block during the pause' \
+	wait_for 20 follower_resolves doubleclick.net
+
+applied_in_pause="$(metric "$fol_metrics" 'dnshome_sync_rounds_total{result="applied"}')"
+sleep 12
+check 'rounds during the pause apply nothing' \
+	metric_is "$fol_metrics" 'dnshome_sync_rounds_total{result="applied"}' "$applied_in_pause"
+check 'follower is in sync during the pause' \
+	metric_is "$fol_metrics" 'dnshome_sync_in_sync' 1
+
+on_main POST /control/protection '{"enabled": true}'
+check 'follower gets the end of the pause' wait_for 30 api_has "$fol_web" "$fol_pass" \
+	/control/dns_info '.protection_enabled == true and .protection_disabled_until == null'
+check 'the DNS of the follower blocks again' wait_for 20 follower_blocks doubleclick.net
+
+on_main POST /control/protection '{"enabled": false}'
+check 'follower gets the protection off without an end' wait_for 30 api_has "$fol_web" "$fol_pass" \
+	/control/dns_info '.protection_enabled == false and .protection_disabled_until == null'
+on_main POST /control/protection '{"enabled": true}'
+check 'follower gets the protection on' wait_for 30 api_has "$fol_web" "$fol_pass" \
+	/control/dns_info '.protection_enabled == true'
+
+on_main PUT /control/querylog/config/update \
+	'{"enabled": true, "interval": 86400000, "anonymize_client_ip": true, "ignored": ["e2e-ignored.example"], "ignored_enabled": true}'
+on_main PUT /control/stats/config/update \
+	'{"enabled": true, "interval": 604800000, "ignored": ["e2e-ignored.example"], "ignored_enabled": true}'
+check 'follower gets the settings of the query log' wait_for 30 api_has "$fol_web" "$fol_pass" \
+	/control/querylog/config '.enabled == true and .interval == 86400000 and .anonymize_client_ip == true and .ignored == ["e2e-ignored.example"]'
+check 'follower gets the settings of the statistics' wait_for 30 api_has "$fol_web" "$fol_pass" \
+	/control/stats/config '.enabled == true and .interval == 604800000 and .ignored == ["e2e-ignored.example"]'
+
+check 'follower is in sync with the DNS settings, protection and log settings' \
+	wait_for 30 metric_is "$fol_metrics" 'dnshome_sync_in_sync' 1
+for section in dns_settings protection query_log statistics; do
+	check "follower has no errors in the section ${section}" \
+		metric_is "$fol_metrics" "dnshome_sync_section_errors_total{section=\"${section}\"}" 0
+done
+
 # 4. No more rounds change anything.
 
 applied_before="$(metric "$fol_metrics" 'dnshome_sync_rounds_total{result="applied"}')"
