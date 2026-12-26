@@ -2,6 +2,7 @@ package confsync
 
 import (
 	"encoding/json"
+	"fmt"
 	"io"
 	"net"
 	"net/http"
@@ -57,7 +58,7 @@ func requestBundle(
 func TestMainServer_ServeHTTP(t *testing.T) {
 	t.Parallel()
 
-	api := newFakeAPI()
+	api := newFakeAPI(100)
 	api.set("user_rules", `["||secret-rule.example^"]`)
 
 	srv, st := startTestMain(t, api, testVersion)
@@ -134,7 +135,7 @@ func TestMainServer_ServeHTTP(t *testing.T) {
 func TestMainServer_ServeHTTP_notReady(t *testing.T) {
 	t.Parallel()
 
-	api := newFakeAPI()
+	api := newFakeAPI(100)
 	api.notReady = true
 
 	srv, st := startTestMain(t, api, testVersion)
@@ -158,7 +159,7 @@ func TestMainServer_Shutdown(t *testing.T) {
 	conf := &Config{Role: RoleMain, Token: testToken, Addr: "127.0.0.1:0", Version: testVersion}
 	ctx := testutil.ContextWithTimeout(t, testTimeout)
 
-	srv, err := StartMain(ctx, testLogger, conf, newLocalAPI(newFakeAPI()), newStatus(RoleMain))
+	srv, err := StartMain(ctx, testLogger, conf, newLocalAPI(newFakeAPI(100)), newStatus(RoleMain))
 	require.NoError(t, err)
 
 	addr := srv.Addr().String()
@@ -184,7 +185,7 @@ func TestBundle_validate(t *testing.T) {
 	sections := allSections()
 
 	newBundle := func() (b *Bundle) {
-		b, err := buildBundle(ctx, newLocalAPI(newFakeAPI()), sections, testVersion)
+		b, err := buildBundle(ctx, newLocalAPI(newFakeAPI(100)), sections, testVersion)
 		require.NoError(t, err)
 
 		return b
@@ -195,7 +196,7 @@ func TestBundle_validate(t *testing.T) {
 	b := newBundle()
 	b.Schema = SchemaVersion + 1
 	err := b.validate(testVersion, sections)
-	assert.ErrorContains(t, err, "schema 2")
+	assert.ErrorContains(t, err, fmt.Sprintf("schema %d", SchemaVersion+1))
 	assert.ErrorAs(t, err, new(*versionError))
 
 	b = newBundle()
@@ -270,11 +271,14 @@ dnshome_sync_rounds_total{result="not_ready"} 0
 # HELP dnshome_sync_section_errors_total Errors while a section of the settings was read or applied.
 # TYPE dnshome_sync_section_errors_total counter
 dnshome_sync_section_errors_total{section="user_rules"} 0
+dnshome_sync_section_errors_total{section="filter_lists"} 0
 dnshome_sync_section_errors_total{section="blocked_services"} 0
 dnshome_sync_section_errors_total{section="safe_search"} 0
 dnshome_sync_section_errors_total{section="safe_browsing"} 0
 dnshome_sync_section_errors_total{section="parental"} 0
+dnshome_sync_section_errors_total{section="rewrites"} 0
 dnshome_sync_section_errors_total{section="access"} 1
+dnshome_sync_section_errors_total{section="clients"} 0
 `, b.String())
 
 	// The page of the collector shows the metrics.

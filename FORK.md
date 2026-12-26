@@ -98,17 +98,30 @@ It is off by default. Settings, as environment variables:
 
 Make a token with `openssl rand -hex 32`. Give the file the mode 600.
 
-What is synchronized now (step A of three):
+What is synchronized now (steps A and B of three):
 
 - custom filtering rules;
+- blocklists and allowlists (address, name, on/off), the main switch of the
+  filtering, and the update interval of the lists;
 - blocked services and their schedule;
 - safe search;
 - browsing security and parental control;
-- access lists (allowed clients, disallowed clients, blocked hosts).
+- DNS rewrites and their main switch;
+- access lists (allowed clients, disallowed clients, blocked hosts);
+- persistent clients, which hold the settings of single devices.
 
-Planned for steps B and C: blocklists and allowlists, DNS rewrites, per-client
-settings, DNS settings, protection on/off and pause, settings of the query log
-and of the statistics.
+Planned for step C: DNS settings, protection on/off and pause, settings of the
+query log and of the statistics.
+
+Notes on the lists:
+
+- A follower downloads each filter list itself. If it cannot download a list,
+  it reports an error for the section and tries again in the next round. The
+  other lists are not affected.
+- A filter list whose address is a path of a file is not synchronized, because
+  the file only exists on one machine. It is left as it is on each server.
+- A client that has changed is removed and added again on the follower, and all
+  removals come before all additions. So two clients can exchange an address.
 
 Never synchronized: listen addresses and ports, users and passwords, TLS
 settings and certificates, DHCP, the data of the query log and of the
@@ -122,7 +135,7 @@ Rules of behaviour:
   answer DNS.
 - A follower only applies a bundle from a main server with the same major and
   minor version and the same bundle format. During an update of the servers one
-  at a time, a follower waits.
+  at a time, a follower waits. The bundle format is now version 2.
 - The roles never change by themselves. To replace a main server, change the
   role of one follower and the URL of the others.
 - A follower waits until its first-run setup is done. The synchronization never
@@ -145,7 +158,7 @@ Test: `scripts/homelab/e2e-sync.sh IMAGE`.
 
 Gaps confirmed in the source at `v1.0.3`:
 
-1. Steps B and C of the synchronization, see above.
+1. Step C of the synchronization, see above.
 2. Pause of protection with a timer for one client (upstream has it only for
    all clients).
 3. Settings loaded from a file in git, read-only at run time.

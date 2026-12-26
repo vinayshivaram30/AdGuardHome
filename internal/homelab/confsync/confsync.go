@@ -32,7 +32,13 @@ import (
 
 // SchemaVersion is the version of the format of the bundle.  A follower only
 // applies a bundle with its own schema version.
-const SchemaVersion = 1
+//
+// History:
+//
+//   - 1: custom rules, blocked services, safe search, browsing security,
+//     parental control, access lists.
+//   - 2: adds filter lists, DNS rewrites, and clients.
+const SchemaVersion = 2
 
 // BundlePath is the path of the bundle on the listener of the main server.
 const BundlePath = "/sync/v1/bundle"

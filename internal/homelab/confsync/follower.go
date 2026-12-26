@@ -117,12 +117,14 @@ func (f *follower) round(ctx context.Context) {
 // once, so that a main server that is off does not fill the log.
 func (f *follower) logResult(ctx context.Context, res string, err error) {
 	msg := res
-	if err != nil {
+	switch {
+	case err != nil:
 		msg = res + ": " + err.Error()
-	}
-
-	if res == roundApplied {
+	case res == roundApplied:
+		// A round that applied settings and a round without a change both end
+		// in sync.
 		f.logger.InfoContext(ctx, "applied settings from the main server")
+		msg = roundUnchanged
 	}
 
 	if msg == f.lastLog {

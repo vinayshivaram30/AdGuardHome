@@ -1,6 +1,7 @@
 package confsync
 
 import (
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -16,7 +17,7 @@ import (
 func TestFollower_sync(t *testing.T) {
 	t.Parallel()
 
-	mainAPI, followerAPI := newFakeAPI(), newFakeAPI()
+	mainAPI, followerAPI := newFakeAPI(100), newFakeAPI(200)
 	srv, mainStatus := startTestMain(t, mainAPI, testVersion)
 	f, _ := newTestFollower(t, followerAPI, srv.Addr().String(), testToken, testVersion)
 	ctx := testutil.ContextWithTimeout(t, testTimeout)
@@ -67,7 +68,7 @@ func TestFollower_sync(t *testing.T) {
 func TestFollower_sync_emptyForms(t *testing.T) {
 	t.Parallel()
 
-	mainAPI, followerAPI := newFakeAPI(), newFakeAPI()
+	mainAPI, followerAPI := newFakeAPI(100), newFakeAPI(200)
 	srv, _ := startTestMain(t, mainAPI, testVersion)
 	f, _ := newTestFollower(t, followerAPI, srv.Addr().String(), testToken, testVersion)
 	ctx := testutil.ContextWithTimeout(t, testTimeout)
@@ -91,7 +92,7 @@ func TestFollower_sync_emptyForms(t *testing.T) {
 func TestFollower_sync_mainOff(t *testing.T) {
 	t.Parallel()
 
-	mainAPI, followerAPI := newFakeAPI(), newFakeAPI()
+	mainAPI, followerAPI := newFakeAPI(100), newFakeAPI(200)
 	srv, _ := startTestMain(t, mainAPI, testVersion)
 	f, st := newTestFollower(t, followerAPI, srv.Addr().String(), testToken, testVersion)
 	ctx := testutil.ContextWithTimeout(t, testTimeout)
@@ -142,7 +143,7 @@ func TestFollower_sync_refused(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 
-			mainAPI, followerAPI := newFakeAPI(), newFakeAPI()
+			mainAPI, followerAPI := newFakeAPI(100), newFakeAPI(200)
 			srv, _ := startTestMain(t, mainAPI, tc.mainVersion)
 			f, st := newTestFollower(t, followerAPI, srv.Addr().String(), tc.token, testVersion)
 			ctx := testutil.ContextWithTimeout(t, testTimeout)
@@ -167,7 +168,7 @@ func TestFollower_sync_refused(t *testing.T) {
 func TestFollower_sync_otherPatchVersion(t *testing.T) {
 	t.Parallel()
 
-	mainAPI, followerAPI := newFakeAPI(), newFakeAPI()
+	mainAPI, followerAPI := newFakeAPI(100), newFakeAPI(200)
 	srv, _ := startTestMain(t, mainAPI, "v1.0.9-home.7")
 	f, _ := newTestFollower(t, followerAPI, srv.Addr().String(), testToken, testVersion)
 	ctx := testutil.ContextWithTimeout(t, testTimeout)
@@ -183,7 +184,7 @@ func TestFollower_sync_otherPatchVersion(t *testing.T) {
 func TestFollower_sync_notReady(t *testing.T) {
 	t.Parallel()
 
-	mainAPI, followerAPI := newFakeAPI(), newFakeAPI()
+	mainAPI, followerAPI := newFakeAPI(100), newFakeAPI(200)
 	srv, mainStatus := startTestMain(t, mainAPI, testVersion)
 	f, _ := newTestFollower(t, followerAPI, srv.Addr().String(), testToken, testVersion)
 	ctx := testutil.ContextWithTimeout(t, testTimeout)
@@ -211,7 +212,7 @@ func TestFollower_sync_notReady(t *testing.T) {
 func TestFollower_sync_sectionErrors(t *testing.T) {
 	t.Parallel()
 
-	mainAPI, followerAPI := newFakeAPI(), newFakeAPI()
+	mainAPI, followerAPI := newFakeAPI(100), newFakeAPI(200)
 	srv, _ := startTestMain(t, mainAPI, testVersion)
 	f, st := newTestFollower(t, followerAPI, srv.Addr().String(), testToken, testVersion)
 	ctx := testutil.ContextWithTimeout(t, testTimeout)
@@ -306,7 +307,7 @@ func TestFollower_sync_mainIsNotOurServer(t *testing.T) {
 	}, {
 		name: "bundle_without_sections",
 		handler: func(w http.ResponseWriter, _ *http.Request) {
-			_, _ = io.WriteString(w, `{"schema":1,"version":"`+testVersion+`","sections":{}}`)
+			_, _ = fmt.Fprintf(w, `{"schema":%d,"version":%q,"sections":{}}`, SchemaVersion, testVersion)
 		},
 		wantErrMsg: "bad bundle: bundle has no section",
 	}}
@@ -318,7 +319,7 @@ func TestFollower_sync_mainIsNotOurServer(t *testing.T) {
 			srv := httptest.NewServer(tc.handler)
 			t.Cleanup(srv.Close)
 
-			followerAPI := newFakeAPI()
+			followerAPI := newFakeAPI(100)
 			addr := strings.TrimPrefix(srv.URL, "http://")
 			f, _ := newTestFollower(t, followerAPI, addr, testToken, testVersion)
 			ctx := testutil.ContextWithTimeout(t, testTimeout)
