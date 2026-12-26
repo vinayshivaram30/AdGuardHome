@@ -20,6 +20,7 @@ import (
 	"github.com/AdguardTeam/AdGuardHome/internal/configmgr"
 	"github.com/AdguardTeam/AdGuardHome/internal/dnsforward"
 	"github.com/AdguardTeam/AdGuardHome/internal/filtering"
+	hlmetrics "github.com/AdguardTeam/AdGuardHome/internal/homelab/metrics"
 	"github.com/AdguardTeam/AdGuardHome/internal/querylog"
 	"github.com/AdguardTeam/AdGuardHome/internal/stats"
 	"github.com/AdguardTeam/dnscrypt"
@@ -75,6 +76,9 @@ func initDNS(
 	if err != nil {
 		return fmt.Errorf("init stats: %w", err)
 	}
+
+	// Home-lab fork: also count the entries for the metrics page.
+	globalContext.stats = hlmetrics.WrapStats(globalContext.stats)
 
 	conf := querylog.Config{
 		Logger:            baseLogger.With(slogutil.KeyPrefix, "querylog"),
