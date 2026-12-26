@@ -16,8 +16,11 @@ import (
 	"github.com/AdguardTeam/dnsproxy/proxy"
 )
 
-// namespace is the prefix of the names of all metrics of this package.
-const namespace = "dnshome"
+// Namespace is the prefix of the names of all metrics of the fork.
+const Namespace = "dnshome"
+
+// namespace is the short form of [Namespace] for this package.
+const namespace = Namespace
 
 // maxUpstreams is the maximum number of upstreams that get a label value of
 // their own.  The upstreams above the limit are counted together under
@@ -99,6 +102,25 @@ type Collector struct {
 
 	// cacheHits is the number of answers that came from the DNS cache.
 	cacheHits atomic.Uint64
+
+	// extrasMu protects extras.
+	extrasMu *sync.RWMutex
+
+	// extras write the metrics of other packages of the fork.
+	extras []WriteFunc
+}
+
+// WriteFunc writes complete metrics to b with [WriteHeader] and [WriteSample].
+// It must be safe for concurrent use.
+type WriteFunc func(b *strings.Builder)
+
+// AddWriter adds f to the page.  The metrics of f come after the metrics of
+// the collector, in the order of the calls of AddWriter.  f must not be nil.
+func (c *Collector) AddWriter(f WriteFunc) {
+	c.extrasMu.Lock()
+	defer c.extrasMu.Unlock()
+
+	c.extras = append(c.extras, f)
 }
 
 // New returns a collector with all counters at zero.  ver and channel are shown
@@ -108,6 +130,7 @@ func New(ver, channel string, start time.Time) (c *Collector) {
 		startTime:   start,
 		upstreamsMu: &sync.RWMutex{},
 		upstreams:   map[string]*upstreamCounters{},
+		extrasMu:    &sync.RWMutex{},
 		version:     ver,
 		channel:     channel,
 		goVersion:   runtime.Version(),
@@ -246,6 +269,7 @@ func (c *Collector) WriteTo(w io.Writer) (n int64, err error) {
 	c.writeQueries(b)
 	c.writeDurations(b)
 	c.writeUpstreams(b)
+	c.writeExtras(b)
 
 	written, err := io.WriteString(w, b.String())
 
@@ -364,6 +388,34 @@ func (c *Collector) writeUpstreams(b *strings.Builder) {
 		writeSample(b, name+"_sum", l, formatSeconds(int64(s.durationNs)))
 		writeSample(b, name+"_count", l, formatUint(s.successes))
 	}
+}
+
+// writeExtras writes the metrics of the functions added with AddWriter to b.
+func (c *Collector) writeExtras(b *strings.Builder) {
+	c.extrasMu.RLock()
+	defer c.extrasMu.RUnlock()
+
+	for _, f := range c.extras {
+		f(b)
+	}
+}
+
+// WriteHeader writes the lines "# HELP" and "# TYPE" of a metric to b.  typ is
+// a metric type of the Prometheus text format, for example "counter".
+func WriteHeader(b *strings.Builder, name, help, typ string) {
+	writeHeader(b, name, help, typ)
+}
+
+// WriteSample writes one sample line to b.  lbls is either empty or the result
+// of [Labels].
+func WriteSample(b *strings.Builder, name, lbls, value string) {
+	writeSample(b, name, lbls, value)
+}
+
+// Labels returns the label part of a sample line.  kv are pairs of a label name
+// and a label value.  The values are escaped.
+func Labels(kv ...string) (lbls string) {
+	return labels(kv...)
 }
 
 // writeHeader writes the lines "# HELP" and "# TYPE" of a metric to b.

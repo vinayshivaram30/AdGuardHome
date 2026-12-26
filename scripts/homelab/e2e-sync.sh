@@ -1,0 +1,356 @@
+#!/bin/sh
+
+# End-to-end test of the synchronization of this fork.  It starts a main server
+# and two followers as real containers in a Docker network of their own: one
+# follower with the right token and one with a wrong token.  It changes settings
+# on the main server through its HTTP API and checks what the followers do.
+#
+# Nothing is kept: the containers have no volumes, they listen on 127.0.0.1
+# only, and the one-time passwords and tokens are never printed.
+#
+# Usage:
+#
+#	sh ./scripts/homelab/e2e-sync.sh homelab/dns-home:1.0.3-home.3
+#
+# Needs: docker, curl, dig, jq, openssl.  Needs internet access, because the
+# servers resolve real names.
+
+set -e -f -u
+
+image="${1:?usage: e2e-sync.sh IMAGE}"
+readonly image
+
+id="$$"
+net="dnshome-e2e-sync-${id}"
+main="dnshome-e2e-main-${id}"
+fol="dnshome-e2e-follower-${id}"
+bad="dnshome-e2e-badtoken-${id}"
+readonly id net main fol bad
+
+# Host ports.
+main_web=13101
+fol_web=13102
+bad_web=13103
+fol_dns=15354
+main_metrics=19711
+fol_metrics=19712
+bad_metrics=19713
+main_sync=19718
+readonly main_web fol_web bad_web fol_dns main_metrics fol_metrics bad_metrics main_sync
+
+user='e2e'
+main_pass="$(openssl rand -hex 16)"
+fol_pass="$(openssl rand -hex 16)"
+readonly user main_pass fol_pass
+
+tmp_dir="$(mktemp -d)"
+token_file="${tmp_dir}/token"
+bad_token_file="${tmp_dir}/bad-token"
+page_file="${tmp_dir}/metrics"
+readonly tmp_dir token_file bad_token_file page_file
+
+openssl rand -hex 32 >"$token_file"
+openssl rand -hex 32 >"$bad_token_file"
+token="$(cat "$token_file")"
+readonly token
+
+passed=0
+failed=0
+
+cleanup() {
+	docker rm -f "$main" "$fol" "$bad" >/dev/null 2>&1 || true
+	docker network rm "$net" >/dev/null 2>&1 || true
+	rm -r -f "$tmp_dir"
+}
+trap cleanup EXIT INT TERM
+
+ok() {
+	passed=$((passed + 1))
+	echo "PASS  $1"
+}
+
+bad_result() {
+	failed=$((failed + 1))
+	echo "FAIL  $1"
+}
+
+# check NAME COMMAND... runs the command and records the result.
+check() {
+	check_name="$1"
+	shift
+	if "$@"; then
+		ok "$check_name"
+	else
+		bad_result "$check_name"
+	fi
+}
+
+# check_not NAME COMMAND... passes when the command fails.
+check_not() {
+	check_name="$1"
+	shift
+	if "$@"; then
+		bad_result "$check_name"
+	else
+		ok "$check_name"
+	fi
+}
+
+# wait_for SECONDS COMMAND... retries the command once per second.
+wait_for() {
+	wait_left="$1"
+	shift
+	while [ "$wait_left" -gt 0 ]; do
+		if "$@" >/dev/null 2>&1; then
+			return 0
+		fi
+		wait_left=$((wait_left - 1))
+		sleep 1
+	done
+
+	return 1
+}
+
+# api PORT PASSWORD METHOD PATH [JSON] calls the HTTP API of the server on the
+# host port PORT and prints the body.  It fails if the status is not 200.
+api() {
+	api_port="$1"
+	api_pass="$2"
+	api_method="$3"
+	api_path="$4"
+	api_body="${5:-}"
+	if [ "$api_body" = '' ]; then
+		curl -s -f -m 20 -u "${user}:${api_pass}" -X "$api_method" \
+			"http://127.0.0.1:${api_port}${api_path}"
+	else
+		curl -s -f -m 20 -u "${user}:${api_pass}" -X "$api_method" \
+			-H 'Content-Type: application/json' -d "$api_body" \
+			"http://127.0.0.1:${api_port}${api_path}"
+	fi
+}
+
+# api_has PORT PASSWORD PATH JQ_FILTER passes when the response of the GET call
+# makes the jq filter true.
+api_has() {
+	api "$1" "$2" GET "$3" | jq -e "$4" >/dev/null
+}
+
+http_code() {
+	curl -s -m 5 -o /dev/null -w '%{http_code}' "$@"
+}
+
+web_is_up() {
+	[ "$(http_code "http://127.0.0.1:$1/install.html")" = '200' ]
+}
+
+# setup PORT PASSWORD does the first-run setup of the server on PORT.
+setup() {
+	setup_body="$(jq -c -n --arg u "$user" --arg p "$2" \
+		'{web: {ip: "0.0.0.0", port: 3000}, dns: {ip: "0.0.0.0", port: 53}, username: $u, password: $p}')"
+	curl -s -f -m 20 -X POST -H 'Content-Type: application/json' -d "$setup_body" \
+		"http://127.0.0.1:$1/control/install/configure" >/dev/null
+}
+
+runs() {
+	api_has "$1" "$2" /control/status '.running == true'
+}
+
+# metric PORT SERIES prints the value of the first sample of the metrics page
+# on the host port PORT that starts with SERIES.  It prints 0 if there is none.
+metric() {
+	curl -s -f -m 5 -o "$page_file" "http://127.0.0.1:$1/metrics" || : >"$page_file"
+	awk -v series="$2" '
+		!found && index($0, series) == 1 { print $NF; found = 1 }
+		END { if (!found) print 0 }
+	' "$page_file"
+}
+
+# metric_is PORT SERIES NUMBER
+metric_is() {
+	[ "$(metric "$1" "$2")" -eq "$3" ]
+}
+
+# metric_at_least PORT SERIES NUMBER
+metric_at_least() {
+	[ "$(metric "$1" "$2")" -ge "$3" ]
+}
+
+# resolve NAME prints the first A record that the follower gives for NAME.
+resolve() {
+	dig +short +time=3 +tries=2 -p "$fol_dns" @127.0.0.1 "$1" A | head -n 1
+}
+
+follower_blocks() {
+	[ "$(resolve "$1")" = '0.0.0.0' ]
+}
+
+follower_resolves() {
+	resolved="$(resolve "$1")"
+	echo "$resolved" | grep -E -q '^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$' && [ "$resolved" != '0.0.0.0' ]
+}
+
+echo "image: ${image}"
+
+docker network create "$net" >/dev/null
+
+docker run -d --name "$main" --network "$net" \
+	-e 'DNSHOME_METRICS_ADDR=0.0.0.0:9617' \
+	-e 'DNSHOME_SYNC_ROLE=main' \
+	-e 'DNSHOME_SYNC_ADDR=0.0.0.0:9618' \
+	-e 'DNSHOME_SYNC_TOKEN_FILE=/run/secrets/sync-token' \
+	-v "${token_file}:/run/secrets/sync-token:ro" \
+	-p "127.0.0.1:${main_web}:3000/tcp" \
+	-p "127.0.0.1:${main_metrics}:9617/tcp" \
+	-p "127.0.0.1:${main_sync}:9618/tcp" \
+	"$image" >/dev/null
+
+# start_follower NAME TOKEN_FILE WEB_PORT METRICS_PORT [EXTRA_DOCKER_ARGS...]
+start_follower() {
+	follower_name="$1"
+	follower_token_file="$2"
+	follower_web="$3"
+	follower_metrics="$4"
+	shift 4
+	docker run -d --name "$follower_name" --network "$net" \
+		-e 'DNSHOME_METRICS_ADDR=0.0.0.0:9617' \
+		-e 'DNSHOME_SYNC_ROLE=follower' \
+		-e "DNSHOME_SYNC_MAIN_URL=http://${main}:9618" \
+		-e 'DNSHOME_SYNC_INTERVAL=5s' \
+		-e 'DNSHOME_SYNC_TOKEN_FILE=/run/secrets/sync-token' \
+		-v "${follower_token_file}:/run/secrets/sync-token:ro" \
+		-p "127.0.0.1:${follower_web}:3000/tcp" \
+		-p "127.0.0.1:${follower_metrics}:9617/tcp" \
+		"$@" \
+		"$image" >/dev/null
+}
+
+start_follower "$fol" "$token_file" "$fol_web" "$fol_metrics" \
+	-p "127.0.0.1:${fol_dns}:53/udp" -p "127.0.0.1:${fol_dns}:53/tcp"
+start_follower "$bad" "$bad_token_file" "$bad_web" "$bad_metrics"
+
+# 1. Before the first-run setup.
+
+check 'main server starts' wait_for 30 web_is_up "$main_web"
+check 'follower starts' wait_for 30 web_is_up "$fol_web"
+check 'follower with the wrong token starts' wait_for 30 web_is_up "$bad_web"
+
+sync_url="http://127.0.0.1:${main_sync}/sync/v1/bundle"
+check 'main server refuses a request without the token' \
+	test "$(http_code "$sync_url")" = '401'
+check 'main server has no bundle before its setup' \
+	test "$(http_code -H "Authorization: Bearer ${token}" "$sync_url")" = '503'
+check 'follower waits for its own setup' \
+	wait_for 20 metric_at_least "$fol_metrics" 'dnshome_sync_rounds_total{result="not_ready"}' 1
+check 'metrics show the roles' \
+	test "$(metric "$main_metrics" 'dnshome_sync_role{role="main"}')$(metric "$fol_metrics" 'dnshome_sync_role{role="follower"}')" = '11'
+
+# 2. Setup, each server with a password of its own.
+
+setup "$main_web" "$main_pass"
+setup "$fol_web" "$fol_pass"
+setup "$bad_web" "$fol_pass"
+check 'main server runs after setup' wait_for 30 runs "$main_web" "$main_pass"
+check 'follower runs after setup' wait_for 30 runs "$fol_web" "$fol_pass"
+
+check 'main server sends the bundle with the token' \
+	test "$(http_code -H "Authorization: Bearer ${token}" "$sync_url")" = '200'
+check 'follower gets in sync' \
+	wait_for 30 metric_is "$fol_metrics" 'dnshome_sync_in_sync' 1
+
+# 3. Changes on the main server reach the follower.
+
+api "$main_web" "$main_pass" POST /control/filtering/set_rules \
+	'{"rules": ["||e2e-sync-blocked.example^", "# a comment"]}' >/dev/null
+api "$main_web" "$main_pass" PUT /control/blocked_services/update \
+	'{"ids": ["youtube", "tiktok"], "schedule": {"time_zone": "Asia/Kolkata"}}' >/dev/null
+api "$main_web" "$main_pass" PUT /control/safesearch/settings \
+	'{"enabled": true, "bing": true, "duckduckgo": false, "ecosia": true, "google": true, "pixabay": true, "yandex": true, "youtube": false}' >/dev/null
+api "$main_web" "$main_pass" PUT /control/safebrowsing '{"enabled": true}' >/dev/null
+api "$main_web" "$main_pass" PUT /control/parental '{"enabled": true}' >/dev/null
+api "$main_web" "$main_pass" POST /control/access/set \
+	'{"allowed_clients": [], "disallowed_clients": ["192.0.2.77"], "blocked_hosts": ["version.bind", "e2e-refused.example"]}' >/dev/null
+
+check 'follower gets the custom rules' wait_for 30 api_has "$fol_web" "$fol_pass" \
+	/control/filtering/status '.user_rules == ["||e2e-sync-blocked.example^", "# a comment"]'
+check 'follower gets the blocked services' wait_for 30 api_has "$fol_web" "$fol_pass" \
+	/control/blocked_services/get '(.ids | sort) == ["tiktok", "youtube"] and .schedule.time_zone == "Asia/Kolkata"'
+check 'follower gets the safe search settings' wait_for 30 api_has "$fol_web" "$fol_pass" \
+	/control/safesearch/status '.enabled == true and .youtube == false and .duckduckgo == false'
+check 'follower gets browsing security' wait_for 30 api_has "$fol_web" "$fol_pass" \
+	/control/safebrowsing/status '.enabled == true'
+check 'follower gets parental control' wait_for 30 api_has "$fol_web" "$fol_pass" \
+	/control/parental/status '.enabled == true'
+check 'follower gets the access lists' wait_for 30 api_has "$fol_web" "$fol_pass" \
+	/control/access/list '.disallowed_clients == ["192.0.2.77"] and (.blocked_hosts | index("e2e-refused.example") != null)'
+
+check 'follower reports that it is in sync' \
+	wait_for 30 metric_is "$fol_metrics" 'dnshome_sync_in_sync' 1
+check 'follower counted a round that applied settings' \
+	metric_at_least "$fol_metrics" 'dnshome_sync_rounds_total{result="applied"}' 1
+check 'follower has no section errors' \
+	metric_is "$fol_metrics" 'dnshome_sync_section_errors_total{section="access"}' 0
+
+check 'the DNS of the follower blocks the name from the rule of the main server' \
+	wait_for 10 follower_blocks e2e-sync-blocked.example
+check 'the DNS of the follower resolves a normal name' wait_for 20 follower_resolves example.com
+
+# 4. No more rounds change anything.
+
+applied_before="$(metric "$fol_metrics" 'dnshome_sync_rounds_total{result="applied"}')"
+unchanged_before="$(metric "$fol_metrics" 'dnshome_sync_rounds_total{result="unchanged"}')"
+sleep 12
+check 'rounds without a change apply nothing' \
+	metric_is "$fol_metrics" 'dnshome_sync_rounds_total{result="applied"}' "$applied_before"
+check 'rounds without a change are counted' \
+	metric_at_least "$fol_metrics" 'dnshome_sync_rounds_total{result="unchanged"}' "$((unchanged_before + 1))"
+check 'main server answered "not changed"' \
+	metric_at_least "$main_metrics" 'dnshome_sync_bundle_requests_total{result="not_changed"}' 1
+
+# 5. A change by hand on the follower is put back.
+
+api "$fol_web" "$fol_pass" POST /control/filtering/set_rules '{"rules": []}' >/dev/null
+check 'a change by hand on the follower is put back' wait_for 30 api_has "$fol_web" "$fol_pass" \
+	/control/filtering/status '.user_rules == ["||e2e-sync-blocked.example^", "# a comment"]'
+
+# 6. What must not be synchronized.
+
+check 'follower keeps its own password' runs "$fol_web" "$fol_pass"
+check_not 'the password of the main server does not work on the follower' \
+	runs "$fol_web" "$main_pass"
+check_not 'a follower does not listen on the sync port' \
+	docker exec "$fol" wget -q -T 2 -O /dev/null http://127.0.0.1:9618/sync/v1/bundle
+
+# 7. A follower with a wrong token gets nothing.
+
+check 'follower with the wrong token runs' wait_for 30 runs "$bad_web" "$fol_pass"
+check 'follower with the wrong token counts failed rounds' \
+	wait_for 30 metric_at_least "$bad_metrics" 'dnshome_sync_rounds_total{result="failed"}' 1
+check 'follower with the wrong token is not in sync' \
+	metric_is "$bad_metrics" 'dnshome_sync_in_sync' 0
+check 'follower with the wrong token has no rule of the main server' \
+	api_has "$bad_web" "$fol_pass" /control/filtering/status '(.user_rules // []) == []'
+check 'main server counted the refused requests' \
+	metric_at_least "$main_metrics" 'dnshome_sync_bundle_requests_total{result="refused"}' 1
+
+# 8. The main server is off.
+
+docker stop "$main" >/dev/null
+check 'follower sees that the main server is off' \
+	wait_for 40 metric_is "$fol_metrics" 'dnshome_sync_in_sync' 0
+check 'follower keeps the rules while the main server is off' api_has "$fol_web" "$fol_pass" \
+	/control/filtering/status '.user_rules == ["||e2e-sync-blocked.example^", "# a comment"]'
+check 'the DNS of the follower still blocks while the main server is off' \
+	follower_blocks e2e-sync-blocked.example
+check 'the DNS of the follower still resolves while the main server is off' \
+	follower_resolves example.org
+
+# 9. The main server is back.
+
+docker start "$main" >/dev/null
+check 'main server runs again' wait_for 30 runs "$main_web" "$main_pass"
+check 'follower gets in sync again by itself' \
+	wait_for 40 metric_is "$fol_metrics" 'dnshome_sync_in_sync' 1
+
+echo "passed: ${passed}  failed: ${failed}"
+
+[ "$failed" -eq 0 ]
