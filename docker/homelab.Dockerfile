@@ -20,6 +20,10 @@ RUN --mount=type=cache,id=homelab-npm,target=/root/.npm \
 
 COPY client_v2 client_v2
 
+# The web page reads the list of languages from this file in the root of the
+# tree (the "Twosky" alias in client_v2/tsconfig.json).
+COPY .twosky.json ./
+
 # Webpack writes the result to /app/build.
 RUN npm --prefix client_v2 run build-prod
 
