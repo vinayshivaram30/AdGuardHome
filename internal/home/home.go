@@ -33,6 +33,7 @@ import (
 	"github.com/AdguardTeam/AdGuardHome/internal/filtering"
 	"github.com/AdguardTeam/AdGuardHome/internal/filtering/hashprefix"
 	"github.com/AdguardTeam/AdGuardHome/internal/filtering/safesearch"
+	hlmetrics "github.com/AdguardTeam/AdGuardHome/internal/homelab/metrics"
 	"github.com/AdguardTeam/AdGuardHome/internal/permcheck"
 	"github.com/AdguardTeam/AdGuardHome/internal/querylog"
 	"github.com/AdguardTeam/AdGuardHome/internal/stats"
@@ -923,6 +924,9 @@ func run(
 	if !opts.noPermCheck {
 		checkPermissions(ctx, baseLogger, workDir, confPath, dataDirPath, statsDir, querylogDir)
 	}
+
+	// Home-lab fork: serve the metrics page if the environment asks for it.
+	hlmetrics.StartFromEnv(ctx, baseLogger.With(slogutil.KeyPrefix, "homelab_metrics"))
 
 	web.start(ctx)
 
