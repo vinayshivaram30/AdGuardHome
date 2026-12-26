@@ -282,7 +282,7 @@ plain_web_is_up() {
 	docker exec "$name_plain" wget -q -T 2 -O /dev/null http://127.0.0.1:3000/install.html
 }
 plain_metrics_answer() {
-	docker exec "$name_plain" wget -q -T 2 -O /dev/null http://127.0.0.1:9617/metrics
+	docker exec "$name_plain" wget -q -T 2 -O /dev/null http://127.0.0.1:9617/metrics 2>/dev/null
 }
 check 'second container, without the setting, starts' wait_for 30 plain_web_is_up
 check_not 'without the setting nothing listens on the metrics port' plain_metrics_answer
