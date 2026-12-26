@@ -62,7 +62,10 @@ cleanup() {
 	docker network rm "$net" >/dev/null 2>&1 || true
 	rm -r -f "$tmp_dir"
 }
-trap cleanup EXIT INT TERM
+# A signal must stop the test.  The exit then runs the cleanup.
+trap cleanup EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
 
 ok() {
 	passed=$((passed + 1))
@@ -246,16 +249,37 @@ check 'metrics show the roles' \
 
 # 2. Setup, each server with a password of its own.
 
+# on_main METHOD PATH JSON changes a setting on the main server.  A refusal is a
+# failed check and does not stop the test.
+on_main() {
+	api "$main_web" "$main_pass" "$@" >/dev/null || bad_result "main server refused: $1 $2"
+}
+
 setup "$main_web" "$main_pass"
+check 'main server runs after setup' wait_for 30 runs "$main_web" "$main_pass"
+
+# The main server gets addresses for a blocking mode and then goes back to the
+# default mode.  The server keeps such addresses, and a follower can never get
+# them while the mode is off.  They must not count as a difference.
+on_main POST /control/dns_config \
+	'{"blocking_mode": "custom_ip", "blocking_ipv4": "192.0.2.77", "blocking_ipv6": "2001:db8::77"}'
+on_main POST /control/dns_config '{"blocking_mode": "default"}'
+check 'main server keeps the addresses of a blocking mode that is off' \
+	api_has "$main_web" "$main_pass" /control/dns_info \
+	'.blocking_mode == "default" and .blocking_ipv4 == "192.0.2.77"'
+
 setup "$fol_web" "$fol_pass"
 setup "$bad_web" "$fol_pass"
-check 'main server runs after setup' wait_for 30 runs "$main_web" "$main_pass"
 check 'follower runs after setup' wait_for 30 runs "$fol_web" "$fol_pass"
 
 check 'main server sends the bundle with the token' \
 	test "$(http_code -H "Authorization: Bearer ${token}" "$sync_url")" = '200'
 check 'follower gets in sync' \
 	wait_for 30 metric_is "$fol_metrics" 'dnshome_sync_in_sync' 1
+check 'addresses of a blocking mode that is off are not a difference' \
+	metric_is "$fol_metrics" 'dnshome_sync_section_errors_total{section="dns_settings"}' 0
+check 'follower does not have the addresses of the mode that is off' \
+	api_has "$fol_web" "$fol_pass" /control/dns_info '.blocking_mode == "default" and .blocking_ipv4 == ""'
 
 # 3. Changes on the main server reach the follower.
 
@@ -299,12 +323,6 @@ check 'the DNS of the follower resolves a normal name' wait_for 20 follower_reso
 list_url='https://adguardteam.github.io/HostlistsRegistry/assets/filter_4.txt'
 default_list_2='https://adguardteam.github.io/HostlistsRegistry/assets/filter_2.txt'
 allowlist_url='https://adguardteam.github.io/HostlistsRegistry/assets/filter_3.txt'
-
-# on_main METHOD PATH JSON changes a setting on the main server.  A refusal is a
-# failed check and does not stop the test.
-on_main() {
-	api "$main_web" "$main_pass" "$@" >/dev/null || bad_result "main server refused: $1 $2"
-}
 
 on_main POST /control/filtering/add_url \
 	"{\"name\": \"E2E list\", \"url\": \"${list_url}\", \"whitelist\": false}"

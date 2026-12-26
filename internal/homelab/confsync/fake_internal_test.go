@@ -144,6 +144,9 @@ func defaultDNSInfo() (info map[string]json.RawMessage) {
 		"blocking_ipv4":               json.RawMessage(`""`),
 		"blocking_ipv6":               json.RawMessage(`""`),
 		"upstream_mode":               json.RawMessage(`"load_balance"`),
+		"edns_cs_enabled":             json.RawMessage(`false`),
+		"edns_cs_use_custom":          json.RawMessage(`false`),
+		"edns_cs_custom_ip":           json.RawMessage(`""`),
 		"cache_size":                  json.RawMessage(`4194304`),
 		"cache_enabled":               json.RawMessage(`true`),
 		"dnssec_enabled":              json.RawMessage(`false`),
@@ -593,9 +596,22 @@ func (api *fakeAPI) serveDNSConfig(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if !api.ignore["dns_settings"] {
-		maps.Copy(api.dnsInfo, req)
+	if api.ignore["dns_settings"] {
+		return
 	}
+
+	// Like the real server, keep the old addresses if their mode is not on in
+	// the request.
+	if !isJSONValue(req["blocking_mode"], `"custom_ip"`) {
+		delete(req, "blocking_ipv4")
+		delete(req, "blocking_ipv6")
+	}
+
+	if !isJSONValue(req["edns_cs_use_custom"], `true`) {
+		delete(req, "edns_cs_custom_ip")
+	}
+
+	maps.Copy(api.dnsInfo, req)
 }
 
 // serveProtection is the handler for POST /control/protection.

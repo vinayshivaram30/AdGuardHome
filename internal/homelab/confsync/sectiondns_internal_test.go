@@ -95,6 +95,61 @@ func TestDNSSettingsSection(t *testing.T) {
 	assert.ErrorContains(t, err, "still differ after applying")
 }
 
+// TestDNSSettingsSection_unusedAddresses makes sure that old addresses of a
+// mode that is off are not a difference.  The real server keeps them when the
+// mode goes off, and does not take them from a request while the mode is off,
+// so a follower could never get them.
+func TestDNSSettingsSection_unusedAddresses(t *testing.T) {
+	t.Parallel()
+
+	mainAPI, followerAPI, f, st := newTestPair(t)
+	ctx := testutil.ContextWithTimeout(t, testTimeout)
+
+	// The main server had the modes on at some time before.
+	mainAPI.setDNS("blocking_ipv4", `"192.0.2.99"`)
+	mainAPI.setDNS("blocking_ipv6", `"2001:db8::99"`)
+	mainAPI.setDNS("edns_cs_custom_ip", `"198.51.100.7"`)
+
+	res, err := f.sync(ctx)
+	require.NoError(t, err)
+	assert.Equal(t, roundUnchanged, res)
+	assert.Zero(t, followerAPI.writeCount())
+
+	state := readSection(t, mainAPI, "dns_settings")
+	assert.NotContains(t, state, "blocking_ipv4")
+	assert.NotContains(t, state, "blocking_ipv6")
+	assert.NotContains(t, state, "edns_cs_custom_ip")
+
+	// The modes go on: now the addresses are settings.
+	mainAPI.setDNS("blocking_mode", `"custom_ip"`)
+	mainAPI.setDNS("edns_cs_use_custom", ` true `)
+
+	res, err = f.sync(ctx)
+	require.NoError(t, err)
+	assert.Equal(t, roundApplied, res)
+	requireSameState(t, mainAPI, followerAPI)
+	assert.Equal(t, `"192.0.2.99"`, followerAPI.getDNS("blocking_ipv4"))
+	assert.Equal(t, `"2001:db8::99"`, followerAPI.getDNS("blocking_ipv6"))
+	assert.Equal(t, `"198.51.100.7"`, followerAPI.getDNS("edns_cs_custom_ip"))
+
+	// The modes go off, and the main server gets other old addresses.
+	mainAPI.setDNS("blocking_mode", `"default"`)
+	mainAPI.setDNS("edns_cs_use_custom", `false`)
+	mainAPI.setDNS("blocking_ipv4", `"192.0.2.1"`)
+	mainAPI.setDNS("edns_cs_custom_ip", `"198.51.100.1"`)
+
+	res, err = f.sync(ctx)
+	require.NoError(t, err)
+	assert.Equal(t, roundApplied, res)
+	requireSameState(t, mainAPI, followerAPI)
+	assert.Equal(t, `"192.0.2.99"`, followerAPI.getDNS("blocking_ipv4"), "kept, like the real server")
+
+	res, err = f.sync(ctx)
+	require.NoError(t, err)
+	assert.Equal(t, roundUnchanged, res)
+	assert.Zero(t, st.sectionErrors["dns_settings"])
+}
+
 // TestDNSSettingsSection_apply_forbiddenMembers makes sure that a bundle from
 // the network can never set the members that are not synchronized.
 func TestDNSSettingsSection_apply_forbiddenMembers(t *testing.T) {

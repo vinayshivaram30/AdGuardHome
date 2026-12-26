@@ -1,6 +1,7 @@
 package confsync
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -60,12 +61,30 @@ func (dnsSettingsSection) read(
 	return marshalDNSSettings(settings)
 }
 
+// isJSONValue returns true if data is the JSON value want.  Space around the
+// value is ignored.
+func isJSONValue(data json.RawMessage, want string) (ok bool) {
+	return string(bytes.TrimSpace(data)) == want
+}
+
 // marshalDNSSettings returns the synchronized members of settings as JSON.  It
 // changes settings.
 func marshalDNSSettings(settings map[string]json.RawMessage) (state json.RawMessage, err error) {
 	maps.DeleteFunc(settings, func(name string, _ json.RawMessage) (del bool) {
 		return !keepDNSMember(name)
 	})
+
+	// The server only stores the addresses below when their mode is on.  It
+	// keeps and shows the old values otherwise, and these can be different on
+	// each server.  They have no effect, so they are not settings.
+	if !isJSONValue(settings["blocking_mode"], `"custom_ip"`) {
+		delete(settings, "blocking_ipv4")
+		delete(settings, "blocking_ipv6")
+	}
+
+	if !isJSONValue(settings["edns_cs_use_custom"], `true`) {
+		delete(settings, "edns_cs_custom_ip")
+	}
 
 	state, err = json.Marshal(settings)
 	if err != nil {

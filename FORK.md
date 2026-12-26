@@ -127,6 +127,10 @@ Notes on the DNS settings and the protection:
   ends at the same clock time on all servers, and each server sets the
   protection to on by itself at the end. Keep the clocks of the servers
   correct.
+- The addresses of the blocking mode "custom IP" and the custom address for
+  EDNS client subnet are only synchronized while their mode is on. The server
+  keeps the old values when the mode is off. They have no effect then, and
+  they can be different on each server.
 
 Notes on the lists:
 
