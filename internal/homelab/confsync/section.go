@@ -106,7 +106,7 @@ func allSections() (sections []section) {
 		writeMethod: http.MethodPost,
 		writePath:   "/control/filtering/set_rules",
 		writeField:  "rules",
-	}, &simpleSection{
+	}, filterListsSection{}, &simpleSection{
 		sectionName: "blocked_services",
 		readPath:    "/control/blocked_services/get",
 		writeMethod: http.MethodPut,
@@ -126,10 +126,10 @@ func allSections() (sections []section) {
 		readPath:    "/control/parental/status",
 		writeMethod: http.MethodPut,
 		writePath:   "/control/parental",
-	}, &simpleSection{
+	}, rewritesSection{}, &simpleSection{
 		sectionName: "access",
 		readPath:    "/control/access/list",
 		writeMethod: http.MethodPost,
 		writePath:   "/control/access/set",
-	}}
+	}, clientsSection{}}
 }

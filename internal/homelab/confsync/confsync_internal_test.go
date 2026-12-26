@@ -183,7 +183,7 @@ func TestStartFromEnv(t *testing.T) {
 	// No t.Parallel, because the test sets environment variables.
 
 	ctx := testutil.ContextWithTimeout(t, testTimeout)
-	api := newFakeAPI()
+	api := newFakeAPI(100)
 
 	t.Run("off", func(t *testing.T) {
 		setEnv(t, nil)

@@ -294,6 +294,92 @@ check 'the DNS of the follower blocks the name from the rule of the main server'
 	wait_for 10 follower_blocks e2e-sync-blocked.example
 check 'the DNS of the follower resolves a normal name' wait_for 20 follower_resolves example.com
 
+# 3b. Settings that are lists of items: filter lists, rewrites, clients.
+
+list_url='https://adguardteam.github.io/HostlistsRegistry/assets/filter_4.txt'
+default_list_2='https://adguardteam.github.io/HostlistsRegistry/assets/filter_2.txt'
+allowlist_url='https://adguardteam.github.io/HostlistsRegistry/assets/filter_3.txt'
+
+# on_main METHOD PATH JSON changes a setting on the main server.  A refusal is a
+# failed check and does not stop the test.
+on_main() {
+	api "$main_web" "$main_pass" "$@" >/dev/null || bad_result "main server refused: $1 $2"
+}
+
+on_main POST /control/filtering/add_url \
+	"{\"name\": \"E2E list\", \"url\": \"${list_url}\", \"whitelist\": false}"
+on_main POST /control/filtering/add_url \
+	"{\"name\": \"E2E allowlist\", \"url\": \"${allowlist_url}\", \"whitelist\": true}"
+on_main POST /control/filtering/set_url \
+	"{\"url\": \"${default_list_2}\", \"whitelist\": false, \"data\": {\"name\": \"Renamed on main\", \"url\": \"${default_list_2}\", \"enabled\": true}}"
+on_main POST /control/filtering/config '{"enabled": true, "interval": 12}'
+
+on_main POST /control/rewrite/add \
+	'{"domain": "e2e-rewrite.example", "answer": "192.0.2.55"}'
+on_main POST /control/rewrite/add \
+	'{"domain": "e2e-rewrite-off.example", "answer": "192.0.2.56", "enabled": false}'
+
+on_main POST /control/clients/add \
+	'{"name": "E2E TV", "ids": ["192.0.2.201"], "use_global_settings": false, "filtering_enabled": true, "parental_enabled": false, "safebrowsing_enabled": false, "use_global_blocked_services": false, "blocked_services": ["youtube"], "tags": [], "upstreams": []}'
+on_main POST /control/clients/add \
+	'{"name": "E2E Tablet", "ids": ["192.0.2.202", "aa:bb:cc:dd:ee:02"], "use_global_settings": true, "use_global_blocked_services": true, "tags": [], "upstreams": []}'
+
+check 'follower gets the new blocklist' wait_for 60 api_has "$fol_web" "$fol_pass" \
+	/control/filtering/status "[.filters[] | select(.url == \"${list_url}\" and .name == \"E2E list\" and .enabled)] | length == 1"
+check 'follower downloaded the new blocklist itself' api_has "$fol_web" "$fol_pass" \
+	/control/filtering/status "[.filters[] | select(.url == \"${list_url}\" and .rules_count > 0)] | length == 1"
+check 'follower gets the new name and state of a list' wait_for 30 api_has "$fol_web" "$fol_pass" \
+	/control/filtering/status "[.filters[] | select(.url == \"${default_list_2}\" and .name == \"Renamed on main\" and .enabled)] | length == 1"
+check 'follower gets the allowlist' wait_for 30 api_has "$fol_web" "$fol_pass" \
+	/control/filtering/status "[.whitelist_filters[]? | select(.url == \"${allowlist_url}\" and .name == \"E2E allowlist\")] | length == 1"
+check 'follower gets the update interval of the lists' wait_for 30 api_has "$fol_web" "$fol_pass" \
+	/control/filtering/status '.interval == 12'
+
+follower_answer_is() {
+	[ "$(resolve "$1")" = "$2" ]
+}
+check 'follower gets the rewrites' wait_for 30 api_has "$fol_web" "$fol_pass" \
+	/control/rewrite/list 'map(select(.domain | startswith("e2e-rewrite"))) | length == 2'
+check 'the DNS of the follower answers with the rewrite of the main server' \
+	wait_for 10 follower_answer_is e2e-rewrite.example 192.0.2.55
+check_not 'the DNS of the follower does not use the disabled rewrite' \
+	follower_answer_is e2e-rewrite-off.example 192.0.2.56
+
+check 'follower gets the clients' wait_for 30 api_has "$fol_web" "$fol_pass" \
+	/control/clients '[.clients[]? | .name] | sort == ["E2E TV", "E2E Tablet"]'
+check 'follower gets the settings of a client' api_has "$fol_web" "$fol_pass" \
+	/control/clients '.clients[] | select(.name == "E2E TV") | .blocked_services == ["youtube"] and .ids == ["192.0.2.201"] and .use_global_settings == false'
+
+check 'follower is in sync with the lists, rewrites and clients' \
+	wait_for 30 metric_is "$fol_metrics" 'dnshome_sync_in_sync' 1
+for section in filter_lists rewrites clients; do
+	check "follower has no errors in the section ${section}" \
+		metric_is "$fol_metrics" "dnshome_sync_section_errors_total{section=\"${section}\"}" 0
+done
+
+# Changes and removals.  The two clients exchange an address, which the server
+# refuses when it is done as two updates.
+on_main POST /control/filtering/remove_url \
+	"{\"url\": \"${list_url}\", \"whitelist\": false}"
+on_main POST /control/rewrite/delete \
+	'{"domain": "e2e-rewrite.example", "answer": "192.0.2.55"}'
+on_main POST /control/clients/delete '{"name": "E2E Tablet"}'
+on_main POST /control/clients/update \
+	'{"name": "E2E TV", "data": {"name": "E2E TV", "ids": ["192.0.2.202"], "use_global_settings": false, "filtering_enabled": true, "use_global_blocked_services": false, "blocked_services": ["youtube", "tiktok"], "tags": [], "upstreams": []}}'
+on_main POST /control/clients/add \
+	'{"name": "E2E Tablet", "ids": ["192.0.2.201"], "use_global_settings": true, "use_global_blocked_services": true, "tags": [], "upstreams": []}'
+
+check 'follower removes the blocklist' wait_for 30 api_has "$fol_web" "$fol_pass" \
+	/control/filtering/status "[.filters[] | select(.url == \"${list_url}\")] | length == 0"
+check 'follower removes the rewrite' wait_for 30 api_has "$fol_web" "$fol_pass" \
+	/control/rewrite/list 'map(select(.domain == "e2e-rewrite.example")) | length == 0'
+check_not 'the DNS of the follower no longer answers with the removed rewrite' \
+	follower_answer_is e2e-rewrite.example 192.0.2.55
+check 'follower follows clients that exchange an address' wait_for 30 api_has "$fol_web" "$fol_pass" \
+	/control/clients '([.clients[] | select(.name == "E2E TV") | .ids] == [["192.0.2.202"]]) and ([.clients[] | select(.name == "E2E Tablet") | .ids] == [["192.0.2.201"]])'
+check 'follower is in sync after the changes and removals' \
+	wait_for 30 metric_is "$fol_metrics" 'dnshome_sync_in_sync' 1
+
 # 4. No more rounds change anything.
 
 applied_before="$(metric "$fol_metrics" 'dnshome_sync_rounds_total{result="applied"}')"
