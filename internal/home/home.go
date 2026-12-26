@@ -33,6 +33,7 @@ import (
 	"github.com/AdguardTeam/AdGuardHome/internal/filtering"
 	"github.com/AdguardTeam/AdGuardHome/internal/filtering/hashprefix"
 	"github.com/AdguardTeam/AdGuardHome/internal/filtering/safesearch"
+	"github.com/AdguardTeam/AdGuardHome/internal/homelab/clientpause"
 	"github.com/AdguardTeam/AdGuardHome/internal/homelab/confsync"
 	hlmetrics "github.com/AdguardTeam/AdGuardHome/internal/homelab/metrics"
 	"github.com/AdguardTeam/AdGuardHome/internal/permcheck"
@@ -933,6 +934,10 @@ func run(
 	// server, if the environment asks for it.  mux has the routes of the HTTP
 	// API without the authentication.
 	confsync.StartFromEnv(ctx, baseLogger.With(slogutil.KeyPrefix, "homelab_sync"), mux)
+
+	// Home-lab fork: serve the control calls that pause the blocking for one
+	// client, if the environment asks for it.
+	clientpause.StartFromEnv(ctx, baseLogger.With(slogutil.KeyPrefix, "homelab_pause"), mux)
 
 	web.start(ctx)
 

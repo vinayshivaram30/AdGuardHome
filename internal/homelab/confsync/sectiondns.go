@@ -8,6 +8,8 @@ import (
 	"maps"
 	"net/http"
 	"time"
+
+	"github.com/AdguardTeam/AdGuardHome/internal/homelab/localapi"
 )
 
 // Paths of the HTTP API for the DNS settings and for the protection.
@@ -51,7 +53,7 @@ func (dnsSettingsSection) name() (n string) {
 // read implements the [section] interface for dnsSettingsSection.
 func (dnsSettingsSection) read(
 	ctx context.Context,
-	api *localAPI,
+	api *localapi.API,
 ) (state json.RawMessage, err error) {
 	settings, err := getJSON[map[string]json.RawMessage](ctx, api, pathDNSInfo)
 	if err != nil {
@@ -97,7 +99,7 @@ func marshalDNSSettings(settings map[string]json.RawMessage) (state json.RawMess
 // apply implements the [section] interface for dnsSettingsSection.
 func (dnsSettingsSection) apply(
 	ctx context.Context,
-	api *localAPI,
+	api *localapi.API,
 	want json.RawMessage,
 	_ json.RawMessage,
 ) (err error) {
@@ -114,7 +116,7 @@ func (dnsSettingsSection) apply(
 		return err
 	}
 
-	_, err = api.do(ctx, http.MethodPost, pathDNSConfig, req)
+	_, err = api.Do(ctx, http.MethodPost, pathDNSConfig, req)
 
 	return err
 }
@@ -180,7 +182,7 @@ func (protectionSection) name() (n string) {
 // read implements the [section] interface for protectionSection.
 func (protectionSection) read(
 	ctx context.Context,
-	api *localAPI,
+	api *localapi.API,
 ) (state json.RawMessage, err error) {
 	type dnsInfo struct {
 		DisabledUntil *time.Time `json:"protection_disabled_until"`
@@ -240,7 +242,7 @@ func (s protectionSection) same(want, have json.RawMessage) (ok bool, err error)
 // apply implements the [section] interface for protectionSection.
 func (s protectionSection) apply(
 	ctx context.Context,
-	api *localAPI,
+	api *localapi.API,
 	want json.RawMessage,
 	_ json.RawMessage,
 ) (err error) {
@@ -263,7 +265,7 @@ func (s protectionSection) apply(
 		Enabled:  st.Enabled,
 	}
 
-	_, err = api.do(ctx, http.MethodPost, pathProtection, req)
+	_, err = api.Do(ctx, http.MethodPost, pathProtection, req)
 
 	return err
 }

@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/AdguardTeam/AdGuardHome/internal/homelab/localapi"
 	"github.com/AdguardTeam/golibs/errors"
 	"github.com/AdguardTeam/golibs/logutil/slogutil"
 )
@@ -31,7 +32,7 @@ const bearerPrefix = "Bearer "
 // the followers.
 type MainServer struct {
 	logger   *slog.Logger
-	api      *localAPI
+	api      *localapi.API
 	status   *status
 	srv      *http.Server
 	ln       net.Listener
@@ -49,7 +50,7 @@ func StartMain(
 	ctx context.Context,
 	l *slog.Logger,
 	conf *Config,
-	api *localAPI,
+	api *localapi.API,
 	st *status,
 ) (s *MainServer, err error) {
 	lc := &net.ListenConfig{}
@@ -186,7 +187,7 @@ func (s *MainServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 
 // bundle returns the bundle of this server and its entity tag.
 func (s *MainServer) bundle(ctx context.Context) (b *Bundle, etag string, err error) {
-	if !s.api.ready(ctx) {
+	if !s.api.Ready(ctx) {
 		return nil, "", errors.Error("the first-run setup of this server is not done")
 	}
 

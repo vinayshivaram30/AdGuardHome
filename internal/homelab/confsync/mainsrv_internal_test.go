@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/AdguardTeam/AdGuardHome/internal/homelab/localapi"
 	"github.com/AdguardTeam/AdGuardHome/internal/homelab/metrics"
 	"github.com/AdguardTeam/golibs/testutil"
 	"github.com/stretchr/testify/assert"
@@ -159,7 +160,7 @@ func TestMainServer_Shutdown(t *testing.T) {
 	conf := &Config{Role: RoleMain, Token: testToken, Addr: "127.0.0.1:0", Version: testVersion}
 	ctx := testutil.ContextWithTimeout(t, testTimeout)
 
-	srv, err := StartMain(ctx, testLogger, conf, newLocalAPI(newFakeAPI(100)), newStatus(RoleMain))
+	srv, err := StartMain(ctx, testLogger, conf, localapi.New(newFakeAPI(100)), newStatus(RoleMain))
 	require.NoError(t, err)
 
 	addr := srv.Addr().String()
@@ -185,7 +186,7 @@ func TestBundle_validate(t *testing.T) {
 	sections := allSections()
 
 	newBundle := func() (b *Bundle) {
-		b, err := buildBundle(ctx, newLocalAPI(newFakeAPI(100)), sections, testVersion)
+		b, err := buildBundle(ctx, localapi.New(newFakeAPI(100)), sections, testVersion)
 		require.NoError(t, err)
 
 		return b

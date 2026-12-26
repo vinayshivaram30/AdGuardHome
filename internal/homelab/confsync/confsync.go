@@ -24,6 +24,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/AdguardTeam/AdGuardHome/internal/homelab/localapi"
 	"github.com/AdguardTeam/AdGuardHome/internal/homelab/metrics"
 	"github.com/AdguardTeam/AdGuardHome/internal/version"
 	"github.com/AdguardTeam/golibs/errors"
@@ -259,7 +260,7 @@ func StartFromEnv(ctx context.Context, l *slog.Logger, api http.Handler) {
 	st := newStatus(conf.Role)
 	metrics.Default().AddWriter(st.writeMetrics)
 
-	local := newLocalAPI(api)
+	local := localapi.New(api)
 
 	switch conf.Role {
 	case RoleMain:

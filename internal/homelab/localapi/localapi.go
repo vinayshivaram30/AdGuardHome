@@ -1,4 +1,7 @@
-package confsync
+// Package localapi calls the HTTP API of this server inside the process, without
+// the network and without the sign-in.  The packages of the home-lab fork use
+// it to read and to change the settings in the same way as the dashboard does.
+package localapi
 
 import (
 	"bytes"
@@ -8,15 +11,15 @@ import (
 	"net/http"
 )
 
-// localAPI calls the HTTP API of this server inside the process.
-type localAPI struct {
+// API calls the HTTP API of this server inside the process.
+type API struct {
 	handler http.Handler
 }
 
-// newLocalAPI returns an API caller for h.  h must be the handler with the
+// New returns an API caller for h.  h must be the handler with the
 // routes of the API without the authentication, and must not be nil.
-func newLocalAPI(h http.Handler) (api *localAPI) {
-	return &localAPI{handler: h}
+func New(h http.Handler) (api *API) {
+	return &API{handler: h}
 }
 
 // responseRecorder is an [http.ResponseWriter] that keeps the response.
@@ -51,8 +54,8 @@ func (rec *responseRecorder) WriteHeader(status int) {
 	}
 }
 
-// apiError is the error of an API call that the server refused.
-type apiError struct {
+// Error is the error of an API call that the server refused.
+type Error struct {
 	method string
 	path   string
 	body   string
@@ -60,10 +63,10 @@ type apiError struct {
 }
 
 // type check
-var _ error = (*apiError)(nil)
+var _ error = (*Error)(nil)
 
-// Error implements the error interface for *apiError.
-func (err *apiError) Error() (msg string) {
+// Error implements the error interface for *Error.
+func (err *Error) Error() (msg string) {
 	const maxBodyLen = 200
 
 	body := err.body
@@ -74,9 +77,9 @@ func (err *apiError) Error() (msg string) {
 	return fmt.Sprintf("%s %s: status %d: %s", err.method, err.path, err.status, body)
 }
 
-// do calls the API and returns the body of the response.  body is sent as JSON
-// unless it is nil.  A status other than 200 is an error of type *apiError.
-func (api *localAPI) do(
+// Do calls the API and returns the body of the response.  body is sent as JSON
+// unless it is nil.  A status other than 200 is an error of type *Error.
+func (api *API) Do(
 	ctx context.Context,
 	method string,
 	path string,
@@ -115,7 +118,7 @@ func (api *localAPI) do(
 	}
 
 	if rec.status != http.StatusOK {
-		return nil, &apiError{
+		return nil, &Error{
 			method: method,
 			path:   path,
 			body:   rec.body.String(),
@@ -126,10 +129,10 @@ func (api *localAPI) do(
 	return rec.body.Bytes(), nil
 }
 
-// ready returns true when the first-run setup of this server is done and its
+// Ready returns true when the first-run setup of this server is done and its
 // API answers.
-func (api *localAPI) ready(ctx context.Context) (ok bool) {
-	_, err := api.do(ctx, http.MethodGet, "/control/status", nil)
+func (api *API) Ready(ctx context.Context) (ok bool) {
+	_, err := api.Do(ctx, http.MethodGet, "/control/status", nil)
 
 	return err == nil
 }
