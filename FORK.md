@@ -30,7 +30,9 @@ modification that the licence requires. All changes are listed below.
 
 ## Changes compared with upstream
 
-None yet.
+| Change | Files | Effect on the program |
+|--------|-------|-----------------------|
+| Our own image build and its end-to-end test | `docker/homelab.Dockerfile`, `docker/homelab.Dockerfile.dockerignore`, `scripts/homelab/build-image.sh`, `scripts/homelab/e2e.sh` | None. Build and test only. The image runs with `--no-check-update`, because the built-in updater installs upstream's binary. |
 
 ## Planned changes
 
