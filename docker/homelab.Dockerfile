@@ -66,11 +66,11 @@ ARG VERSION
 
 LABEL \
 	org.opencontainers.image.created=$BUILD_DATE \
-	org.opencontainers.image.description="Fork of AdGuard Home with changes for a home lab. Not affiliated with AdGuard." \
+	org.opencontainers.image.description="Squelch, a fork of AdGuard Home with changes for a home lab. Not affiliated with AdGuard." \
 	org.opencontainers.image.licenses="GPL-3.0" \
 	org.opencontainers.image.revision=$VCS_REF \
-	org.opencontainers.image.source="https://github.com/vinayshivaram30/AdGuardHome" \
-	org.opencontainers.image.title="dns-home" \
+	org.opencontainers.image.source="https://github.com/vinayshivaram30/squelch" \
+	org.opencontainers.image.title="squelch" \
 	org.opencontainers.image.version=$VERSION
 
 RUN apk --no-cache add ca-certificates libcap tzdata && \

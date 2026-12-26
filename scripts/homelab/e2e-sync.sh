@@ -10,7 +10,7 @@
 #
 # Usage:
 #
-#	sh ./scripts/homelab/e2e-sync.sh homelab/dns-home:1.0.3-home.3
+#	sh ./scripts/homelab/e2e-sync.sh homelab/squelch:1.0.3-home.6
 #
 # Needs: docker, curl, dig, jq, openssl.  Needs internet access, because the
 # servers resolve real names.
@@ -21,10 +21,10 @@ image="${1:?usage: e2e-sync.sh IMAGE}"
 readonly image
 
 id="$$"
-net="dnshome-e2e-sync-${id}"
-main="dnshome-e2e-main-${id}"
-fol="dnshome-e2e-follower-${id}"
-bad="dnshome-e2e-badtoken-${id}"
+net="squelch-e2e-sync-${id}"
+main="squelch-e2e-main-${id}"
+fol="squelch-e2e-follower-${id}"
+bad="squelch-e2e-badtoken-${id}"
 readonly id net main fol bad
 
 # Host ports.
