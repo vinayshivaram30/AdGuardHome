@@ -176,8 +176,16 @@ func TestManager_endDue(t *testing.T) {
 	assert.Equal(t, retryInterval, m.endDue(ctx))
 	assert.Equal(t, updates, api.updateCount())
 
+	// The server is in its start: it answers, but it does not have the routes
+	// for the clients yet.  This is not an error.
+	api.change(func() { api.notReady, api.noClientRoutes = false, true })
+
+	assert.Equal(t, retryInterval, m.endDue(ctx))
+	assert.Equal(t, updates, api.updateCount())
+	assert.Equal(t, uint64(1), m.restoreErrors, "only the refusal is an error")
+
 	// The next try puts the settings back.
-	api.change(func() { api.notReady = false })
+	api.change(func() { api.noClientRoutes = false })
 
 	assert.Equal(t, 20*time.Minute, m.endDue(ctx))
 	assert.JSONEq(t, testTV, api.client(t, "TV"))

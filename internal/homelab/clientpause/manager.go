@@ -356,8 +356,7 @@ func (m *Manager) endDue(ctx context.Context) (wait time.Duration) {
 		return wait
 	}
 
-	if !m.api.Ready(ctx) {
-		// The server is in its first-run setup or does not answer yet.
+	if !m.ready(ctx) {
 		return min(wait, retryInterval)
 	}
 
@@ -382,6 +381,25 @@ func (m *Manager) endDue(ctx context.Context) (wait time.Duration) {
 	}
 
 	return wait
+}
+
+// ready returns true when the server can change its clients.  It cannot do
+// that in two cases, which are not errors: the server adds the routes for the
+// clients late in its start, and before its first-run setup it sends a
+// redirect to the setup page.
+func (m *Manager) ready(ctx context.Context) (ok bool) {
+	_, err := m.api.Do(ctx, http.MethodGet, pathClients, nil)
+
+	var apiErr *localapi.Error
+	if !errors.As(err, &apiErr) {
+		// No error, or an error that is not a refusal of the server.  Let the
+		// caller go on and report it.
+		return true
+	}
+
+	status := apiErr.Status()
+
+	return status != http.StatusNotFound && status != http.StatusFound
 }
 
 // restore puts the saved settings of e back.  If the client has a new name,

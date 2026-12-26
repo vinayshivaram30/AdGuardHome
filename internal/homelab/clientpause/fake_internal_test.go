@@ -59,6 +59,10 @@ type fakeAPI struct {
 
 	// notReady is true while the first-run setup is not done.
 	notReady bool
+
+	// noClientRoutes is true while the server is in its start and does not
+	// have the routes for the clients yet.
+	noClientRoutes bool
 }
 
 // newFakeAPI returns a fake API with the clients that have the settings.
@@ -132,6 +136,12 @@ func (api *fakeAPI) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if api.notReady {
 		// The real server sends a redirect to the setup page.
 		http.Redirect(w, r, "/install.html", http.StatusFound)
+
+		return
+	}
+
+	if api.noClientRoutes && r.URL.Path != "/control/status" {
+		http.NotFound(w, r)
 
 		return
 	}

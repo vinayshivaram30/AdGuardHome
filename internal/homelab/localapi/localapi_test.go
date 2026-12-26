@@ -66,6 +66,10 @@ func TestAPI_Do(t *testing.T) {
 	assert.ErrorContains(t, err, "PUT /bad: status 400: eee")
 	assert.Less(t, len(err.Error()), 260, "a long response is cut in the error")
 
+	var apiErr *localapi.Error
+	require.ErrorAs(t, err, &apiErr)
+	assert.Equal(t, http.StatusBadRequest, apiErr.Status())
+
 	_, err = api.Do(ctx, http.MethodPost, "/ok", make(chan int))
 	assert.ErrorContains(t, err, "encoding request")
 }

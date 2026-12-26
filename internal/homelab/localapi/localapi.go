@@ -65,6 +65,11 @@ type Error struct {
 // type check
 var _ error = (*Error)(nil)
 
+// Status returns the HTTP status of the response of the server.
+func (err *Error) Status() (status int) {
+	return err.status
+}
+
 // Error implements the error interface for *Error.
 func (err *Error) Error() (msg string) {
 	const maxBodyLen = 200
