@@ -33,6 +33,7 @@ import (
 	"github.com/AdguardTeam/AdGuardHome/internal/filtering"
 	"github.com/AdguardTeam/AdGuardHome/internal/filtering/hashprefix"
 	"github.com/AdguardTeam/AdGuardHome/internal/filtering/safesearch"
+	"github.com/AdguardTeam/AdGuardHome/internal/homelab/confsync"
 	hlmetrics "github.com/AdguardTeam/AdGuardHome/internal/homelab/metrics"
 	"github.com/AdguardTeam/AdGuardHome/internal/permcheck"
 	"github.com/AdguardTeam/AdGuardHome/internal/querylog"
@@ -927,6 +928,11 @@ func run(
 
 	// Home-lab fork: serve the metrics page if the environment asks for it.
 	hlmetrics.StartFromEnv(ctx, baseLogger.With(slogutil.KeyPrefix, "homelab_metrics"))
+
+	// Home-lab fork: serve the settings to the followers, or follow the main
+	// server, if the environment asks for it.  mux has the routes of the HTTP
+	// API without the authentication.
+	confsync.StartFromEnv(ctx, baseLogger.With(slogutil.KeyPrefix, "homelab_sync"), mux)
 
 	web.start(ctx)
 

@@ -368,3 +368,27 @@ func TestCollector_ServeHTTP(t *testing.T) {
 		})
 	}
 }
+
+func TestCollector_AddWriter(t *testing.T) {
+	t.Parallel()
+
+	c := newTestCollector()
+	before := page(t, c)
+
+	c.AddWriter(func(b *strings.Builder) {
+		name := metrics.Namespace + "_test_total"
+		metrics.WriteHeader(b, name, "A test metric.", "counter")
+		metrics.WriteSample(b, name, metrics.Labels("kind", `a"b`), "7")
+	})
+	c.AddWriter(func(b *strings.Builder) {
+		metrics.WriteSample(b, "second", "", "1")
+	})
+
+	want := before + `# HELP dnshome_test_total A test metric.
+# TYPE dnshome_test_total counter
+dnshome_test_total{kind="a\"b"} 7
+second 1
+`
+
+	assert.Equal(t, want, page(t, c))
+}

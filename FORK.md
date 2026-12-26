@@ -33,6 +33,7 @@ modification that the licence requires. All changes are listed below.
 | Change | Files | Effect on the program |
 |--------|-------|-----------------------|
 | Our own image build and its end-to-end test | `docker/homelab.Dockerfile`, `docker/homelab.Dockerfile.dockerignore`, `scripts/homelab/build-image.sh`, `scripts/homelab/e2e.sh` | None. Build and test only. The image runs with `--no-check-update`, because the built-in updater installs upstream's binary. |
+| Synchronization of settings between servers, see below | New package `internal/homelab/confsync`. Connecting lines: 6 in `internal/home/home.go`. | None unless `DNSHOME_SYNC_ROLE` is set. |
 | Metrics page, see below | New package `internal/homelab/metrics`. Connecting lines: 4 in `internal/home/dns.go`, 4 in `internal/home/home.go`. | None unless `DNSHOME_METRICS_ADDR` is set. |
 
 ### Metrics page
@@ -73,11 +74,78 @@ not turn the counters off.
 If the listener cannot start, for example because the port is in use, the error
 is logged and the DNS server continues without the page.
 
+### Synchronization of settings
+
+Package `internal/homelab/confsync` keeps the settings of several servers the
+same. One server is the main server: the settings are changed there. Each other
+server is a follower: it fetches the settings from the main server at a fixed
+interval and applies the differences to itself.
+
+Both sides use the HTTP API of the server, the one that the admin page uses,
+but they call it inside the process. So a setting from the main server goes
+through the same checks as a setting that a user changes in the admin page, and
+no admin password leaves a machine.
+
+It is off by default. Settings, as environment variables:
+
+| Variable | Main server | Follower |
+|----------|-------------|----------|
+| `DNSHOME_SYNC_ROLE` | `main` | `follower` |
+| `DNSHOME_SYNC_TOKEN_FILE` | Path of a file with the shared token, at least 32 characters | The same token |
+| `DNSHOME_SYNC_ADDR` | Address to listen on, for example `0.0.0.0:9618` | Not used |
+| `DNSHOME_SYNC_MAIN_URL` | Not used | For example `http://beacon:9618` |
+| `DNSHOME_SYNC_INTERVAL` | Not used | `5s` to `1h`, default `15s` |
+
+Make a token with `openssl rand -hex 32`. Give the file the mode 600.
+
+What is synchronized now (step A of three):
+
+- custom filtering rules;
+- blocked services and their schedule;
+- safe search;
+- browsing security and parental control;
+- access lists (allowed clients, disallowed clients, blocked hosts).
+
+Planned for steps B and C: blocklists and allowlists, DNS rewrites, per-client
+settings, DNS settings, protection on/off and pause, settings of the query log
+and of the statistics.
+
+Never synchronized: listen addresses and ports, users and passwords, TLS
+settings and certificates, DHCP, the data of the query log and of the
+statistics, language and theme.
+
+Rules of behaviour:
+
+- A follower's settings in the synchronized sections cannot be changed by hand.
+  A change is put back at the next round.
+- When the main server is off, a follower keeps its settings and continues to
+  answer DNS.
+- A follower only applies a bundle from a main server with the same major and
+  minor version and the same bundle format. During an update of the servers one
+  at a time, a follower waits.
+- The roles never change by themselves. To replace a main server, change the
+  role of one follower and the URL of the others.
+- A follower waits until its first-run setup is done. The synchronization never
+  does the setup and never creates a user.
+
+Security: the bundle holds the rules and the client addresses of the access
+lists, so the main server only sends it to a request with the token. The port
+gives read access only. Version 1 uses plain HTTP, so publish the port only on
+a network that encrypts the traffic between the machines, for example a
+WireGuard or Tailscale network.
+
+Metrics, on the metrics page: `dnshome_sync_role`, and on a follower
+`dnshome_sync_in_sync`, `dnshome_sync_last_success_timestamp_seconds`,
+`dnshome_sync_rounds_total{result}`, `dnshome_sync_section_errors_total{section}`,
+and on the main server `dnshome_sync_bundle_requests_total{result}`.
+
+Test: `scripts/homelab/e2e-sync.sh IMAGE`.
+
 ## Planned changes
 
 Gaps confirmed in the source at `v1.0.3`:
 
-1. Built-in sync of settings between instances (one main instance, followers).
+1. Steps B and C of the synchronization, see above.
 2. Pause of protection with a timer for one client (upstream has it only for
    all clients).
 3. Settings loaded from a file in git, read-only at run time.
