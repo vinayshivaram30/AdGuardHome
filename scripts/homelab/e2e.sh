@@ -47,6 +47,7 @@ cleanup() {
 	docker rm -f "$name" "$name_plain" >/dev/null 2>&1 || true
 	rm -f "$status_file" "$metrics_file"
 }
+
 # A signal must stop the test.  The exit then runs the cleanup.
 trap cleanup EXIT
 trap 'exit 130' INT
