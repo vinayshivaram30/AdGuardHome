@@ -43,6 +43,7 @@ modification that the licence requires. All changes are listed below.
 | Pause of the blocking for one client, see below | New packages `internal/homelab/clientpause` and `internal/homelab/localapi`. Connecting lines: 5 in `internal/home/home.go`. | None unless `DNSHOME_CONTROL_ADDR` is set. |
 | Test for an upstream server that stops to answer, see below | `scripts/homelab/e2e-stall.sh` | None. Test only. |
 | Metrics page, see below | New package `internal/homelab/metrics`. Connecting lines: 4 in `internal/home/dns.go`, 4 in `internal/home/home.go`. | None unless `DNSHOME_METRICS_ADDR` is set. |
+| Instructions for agents and the vision of the fork | `AGENTS.md`, `CLAUDE.md`, `VISION.md` | None. Text only. |
 
 ### Metrics page
 
